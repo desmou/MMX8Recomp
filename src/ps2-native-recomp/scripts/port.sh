@@ -34,6 +34,10 @@ options:
   --pnach-section S  also apply the patches under [S] in those files, the way
                      enabling them in PCSX2 does; lines outside any section
                      always apply
+  --toggles FILE     instructions switched while the game runs, one per line:
+                     ADDRESS WORD widescreen (WORD while the picture shape is
+                     16:9) or ADDRESS WORD COND_ADDRESS VALUE (a game variable);
+                     the translation holds both versions
   --widescreen       tell the game the TV is 16:9 and show the picture that
                      shape; the exploring runs and the line to play with get it
                      too, and a patch section made for a 16:9 screen turns it on
@@ -46,7 +50,7 @@ name="$1"; source_path="$2"; shift 2
 if ! [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$name" == .* ]]; then
   echo "game name '$name': use letters, digits, . _ and - only, not starting with a dot" >&2; exit 2
 fi
-frames=3600; rounds=8; explore=1; web=1; presses=(); pnach=(); wide=()
+frames=3600; rounds=8; explore=1; web=1; presses=(); pnach=(); wide=(); extra_toggles=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --frames) frames="$2"; shift ;;
@@ -56,6 +60,7 @@ while [ $# -gt 0 ]; do
     --native-only) web=0 ;;
     --pnach) [ -f "$2" ] || { echo "$2: no such file" >&2; exit 1; }; pnach+=("$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"); shift ;;
     --pnach-section) pnach=(--section "$2" "${pnach[@]}"); shift ;;
+    --toggles) [ -f "$2" ] || { echo "$2: no such file" >&2; exit 1; }; extra_toggles+=("$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"); shift ;;
     --widescreen) wide=(--widescreen) ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
@@ -186,6 +191,7 @@ if [ ${#pnach[@]} -gt 0 ]; then
   patches=(--patches "$game/patches.txt")
 fi
 echo "${elf#$ROOT/}"
+for file in "${extra_toggles[@]}"; do tr -d '\r' < "$file" >> "$game/toggles.txt"; done
 toggles=()
 [ ! -f "$game/toggles.txt" ] || toggles=(--toggles "$game/toggles.txt")  # instructions a patch switches at run time (pnach.py)
 modules=()

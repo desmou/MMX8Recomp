@@ -2,6 +2,7 @@
 
 #include "cpu.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -42,7 +43,7 @@ struct Options {
     bool trace_io = false;
     bool trace_threads = false;
     bool pal = true;
-    bool widescreen = false;
+    std::atomic<bool> widescreen{false};  // 16:9; the quick menu can switch it while the game runs (generated.hpp, widescreen_on)
     unsigned language = 0;  // --language: the console's language the game reads (1 English ... 7 Portuguese); 0 leaves PS2_LANGUAGE in charge
     bool rate_forced = false;
     std::uint64_t max_frames = 0;

@@ -32,7 +32,7 @@ constexpr auto disc_image = L"games/mmx8/disc.iso";
 fs::path source, data, user, root, region, previous, log_path, previous_installations, pending_disc;
 bool portable, standalone, managed;
 HWND main_window, status, action, log_button, rebuild, choose_disc, check_update;
-HWND window_mode, resolution, frame_rate, picture_look, sharp_2d, keys_button, saves_button, rebuild_game;
+HWND window_mode, resolution, frame_rate, aspect_ratio, picture_look, sharp_2d, keys_button, saves_button, rebuild_game;
 HWND change_folder, alternate_disc;
 HWND display_hint, game_hint, controls_hint;
 HMENU options;
@@ -225,7 +225,7 @@ void write_setting(const fs::path& path, const std::string& text) {
 // keys.ini is the game's own settings file: the quick menu (F1) writes the same lines. The launcher changes single
 // lines and leaves the rest, comments included, as it is.
 struct Settings {
-    int scale = 1, fps = 0, look = 5, sharp = 1;
+    int scale = 1, fps = 0, look = 5, sharp = 1, wide = 0;  // wide: the picture shape, 1 for 16:9
     bool operator==(const Settings&) const = default;
 };
 const char* const look_words[] = {"crisp", "crisp_edges", "soft", "soft_edges", "sharp", "sharp_edges"};
@@ -294,6 +294,8 @@ Settings parse_settings(const std::string& text) {
     auto look = line_value(text, "look"), sharp = line_value(text, "sharp2d");
     for (int i = 0; i < 6; ++i) if (look == squash(look_words[i]) || look == std::to_string(i)) s.look = i;
     for (int i = 0; i < 3; ++i) if (sharp == sharp_words[i] || sharp == std::to_string(i)) s.sharp = i;
+    auto wide = line_value(text, "widescreen");
+    if (wide == "on" || wide == "1" || wide == "yes" || wide == "169") s.wide = 1;
     return s;
 }
 std::string settings_text(std::string text, const Settings& was, const Settings& now) {
@@ -301,6 +303,7 @@ std::string settings_text(std::string text, const Settings& was, const Settings&
     if (now.fps != was.fps) text = with_line(text, "fps", "fps = " + (now.fps ? std::to_string(now.fps) : std::string("off")));
     if (now.look != was.look) text = with_line(text, "look", std::string("look = ") + look_words[now.look]);
     if (now.sharp != was.sharp) text = with_line(text, "sharp2d", std::string("sharp_2d = ") + sharp_words[now.sharp]);
+    if (now.wide != was.wide) text = with_line(text, "widescreen", now.wide ? "widescreen = on" : "widescreen = off");
     return text;
 }
 // A first start picks the resolution that fills this PC's screen, and made pictures only on a screen that refreshes
@@ -463,7 +466,7 @@ int managed_play(const std::vector<std::wstring>& args) {
             for (int n = 0; n < 6; ++n) if (word(arg, 7) == look_words[n]) { settings.look = n; known = true; }
         } else if (arg.starts_with(L"--sharp-2d=")) {
             for (int n = 0; n < 3; ++n) if (word(arg, 11) == sharp_words[n]) { settings.sharp = n; known = true; }
-        }
+        } else if (arg == L"--aspect=4:3" || arg == L"--aspect=16:9") { settings.wide = arg == L"--aspect=16:9"; known = true; }
         if (!known) throw std::runtime_error("Unsupported Play option. Review your RecompLauncher launch options.");
     }
     if (settings != was) save_settings(settings);
@@ -507,9 +510,10 @@ void read_settings() {
     SendMessageW(frame_rate, CB_SETCURSEL, index_of(frame_rate, s.fps), 0);
     SendMessageW(picture_look, CB_SETCURSEL, index_of(picture_look, s.look), 0);
     SendMessageW(sharp_2d, CB_SETCURSEL, index_of(sharp_2d, s.sharp), 0);
+    SendMessageW(aspect_ratio, CB_SETCURSEL, index_of(aspect_ratio, s.wide), 0);
 }
 void store_settings() {
-    Settings s{selected(resolution), selected(frame_rate), selected(picture_look), selected(sharp_2d)};
+    Settings s{selected(resolution), selected(frame_rate), selected(picture_look), selected(sharp_2d), selected(aspect_ratio)};
     save_settings(s);
 }
 
@@ -533,13 +537,14 @@ void refresh(const wchar_t* message = nullptr) {
     EnableMenuItem(options, 104, MF_BYCOMMAND | (idle && !managed ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(options, 106, MF_BYCOMMAND | (idle && !current ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(options, 107, MF_BYCOMMAND | (idle && !managed ? MF_ENABLED : MF_GRAYED));
-    for (auto control : {window_mode, resolution, frame_rate, picture_look, sharp_2d})
+    for (auto control : {window_mode, resolution, frame_rate, aspect_ratio, picture_look, sharp_2d})
         EnableWindow(control, idle && !standalone);
     EnableWindow(log_button, !log_path.empty());
     EnableWindow(keys_button, idle && !standalone);
     EnableWindow(saves_button, !standalone);
     SetWindowTextW(display_hint, standalone ? L"Graphics settings unlock after disc setup."
-        : L"120 fps and above show pictures made between the game's own 60. The game itself runs at its original speed.");
+        : L"120 fps and above show pictures made between the game's own 60. Widescreen (experimental) shows more of each stage "
+          L"at the sides; the status bar, text and menus are stretched, and films stay 4:3.");
     SetWindowTextW(game_hint, standalone ? L"Game settings unlock after disc setup." : L"");
     SetWindowTextW(controls_hint, standalone ? L"Complete disc setup to edit your keys."
                                              : L"During play, press F1 and choose Keys to see or change them.");
@@ -660,7 +665,10 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             item(frame_rate, 0, L"Original (60 fps)");
             for (int rate : {120, 180, 240})
                 item(frame_rate, rate, (std::to_wstring(rate) + L" fps").c_str());
-            display_hint = view::label(Page::Display, L"", 376, 330, 548, 60);
+            aspect_ratio = view::field(Page::Display, L"Aspect ratio", 118, 312);
+            item(aspect_ratio, 0, L"Original (4:3)");
+            item(aspect_ratio, 1, L"Widescreen (16:9)");
+            display_hint = view::label(Page::Display, L"", 376, 372, 548, 80);
 
             picture_look = view::field(Page::Picture, L"Picture look", 112, 177);
             item(picture_look, 5, L"Sharp + smooth edges");
@@ -823,7 +831,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     if (!WritePrivateProfileStringW(L"Launcher", L"Fullscreen", selected(window_mode) ? L"1" : L"0", launcher_file().c_str()))
                         throw std::runtime_error("Windows could not save the setting to the game folder.");
                 }
-                if (LOWORD(wp) == 111 || LOWORD(wp) == 112 || LOWORD(wp) == 113 || LOWORD(wp) == 117) store_settings();
+                if (LOWORD(wp) == 111 || LOWORD(wp) == 112 || LOWORD(wp) == 113 || LOWORD(wp) == 117 || LOWORD(wp) == 118) store_settings();
             }
             return 0;
         case WM_APP + 1:

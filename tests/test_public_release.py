@@ -153,7 +153,8 @@ class EmbeddedSource(unittest.TestCase):
     def test_has_what_setup_runs(self):
         for name in ("LLVM.txt", "MinGW-runtime.txt", "Winpthreads.txt"):
             self.assertIn("Notices/" + name, self.payload)
-        for name in ("scripts/prepare_windows.ps1", "scripts/build_game.sh", "scripts/mmx8-entries.txt", "scripts/keys.ini",
+        for name in ("scripts/prepare_windows.ps1", "scripts/build_game.sh", "scripts/mmx8-entries.txt",
+                     "scripts/mmx8-widescreen.txt", "scripts/keys.ini",
                      "ps2-native-recomp/scripts/port.sh", "ps2-native-recomp/scripts/setup.sh",
                      "ps2-native-recomp/scripts/portable.ps1", "ps2-native-recomp/CMakeLists.txt",
                      "ps2-native-recomp/LICENSE", "LICENSE", "README.md", "THIRD_PARTY.md",
@@ -166,6 +167,16 @@ class EmbeddedSource(unittest.TestCase):
         self.assertEqual(lines, sorted(set(lines)))
         for line in lines:
             self.assertRegex(line, r"^[0-9a-f]{6}$")
+
+    def test_widescreen_toggles_are_three_instructions(self):
+        # Addresses and the 16:9 instructions only: the game's own code at them comes from the player's disc.
+        lines = [line.split("#")[0].split() for line in (ROOT / "scripts/mmx8-widescreen.txt").read_text(encoding="ascii").splitlines()]
+        lines = [fields for fields in lines if fields]
+        self.assertEqual([fields[0] for fields in lines], ["0010F10C", "0010F110", "0010F118"])
+        for address, word, condition in lines:
+            self.assertRegex(word, r"^[0-9A-F]{8}$")
+            self.assertEqual(condition, "widescreen")
+        self.assertIn('--toggles "$here/mmx8-widescreen.txt"', (ROOT / "scripts/build_game.sh").read_text(encoding="utf-8"))
 
     def test_documents_do_not_rename_the_build_folder(self):
         runtime = package.runtime_files(self.source, self.icon)
@@ -224,6 +235,9 @@ class Manifest(unittest.TestCase):
         accepted |= {f"--scale={n}" for n in range(1, 7)}
         accepted |= {"--look=" + word for word in words(self.launcher, "look_words")}
         accepted |= {"--sharp-2d=" + word for word in words(self.launcher, "sharp_words")}
+        accepted |= {"--aspect=4:3", "--aspect=16:9"}
+        for option in ("--aspect=4:3", "--aspect=16:9"):
+            self.assertIn(f'L"{option}"', self.launcher)
         seen = set()
         for setting in self.profile["settings"]:
             self.assertEqual(setting["in"], "args")

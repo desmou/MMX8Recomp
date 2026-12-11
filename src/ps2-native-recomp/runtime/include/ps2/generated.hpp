@@ -12,6 +12,10 @@ namespace ps2 {
 
 using UnitFn = void (*)(Cpu &, std::uint32_t entry, std::uint32_t depth);
 
+// The picture shape the player chose, for instructions a patch switches with it (recomp/codegen.hpp, kToggleWidescreen): true
+// for 16:9. It can change while the game runs (the quick menu).
+bool widescreen_on();
+
 #ifdef __OPTIMIZE__
 inline constexpr std::uint32_t kMaxDepth = 192;
 #else

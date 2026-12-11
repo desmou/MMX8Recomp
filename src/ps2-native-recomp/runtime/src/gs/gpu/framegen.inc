@@ -833,7 +833,7 @@ void show(const Shot &s) {
     std::uint32_t words[8];
     std::memcpy(words, g.blit, sizeof words);
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
-    const float aspect = g_options.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
+    const float aspect = ps2::picture_aspect();
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
     words[5] = static_cast<std::uint32_t>(vw);
     words[6] = static_cast<std::uint32_t>(vh);

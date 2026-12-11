@@ -1,0 +1,9 @@
+# Widescreen for Mega Man X8 (USA, SLUS-20960): instructions the translation holds in two versions, switched by the picture shape.
+# ADDRESS WORD widescreen: WORD runs while the picture is 16:9, the game's own instruction while it is 4:3.
+#
+# The game's projection setup leaves three empty instructions (nop) at these addresses. In 16:9 they scale the horizontal
+# projection by 0.75 (3/4, from 4:3 to 16:9), so the 3D view shows more at the sides instead of being stretched.
+# Found by nemesis2000 (PCSX2 community patch SLUS-20960_196DF4E5.pnach, "Widescreen 16:9"; THIRD_PARTY.md).
+0010F10C 3C013F40 widescreen  # lui   at, 0x3F40     (0.75 as a float)
+0010F110 44810000 widescreen  # mtc1  at, $f0
+0010F118 4600C602 widescreen  # mul.s $f24, $f24, $f0 (the horizontal scale)

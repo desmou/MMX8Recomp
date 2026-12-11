@@ -42,7 +42,9 @@ bash scripts/setup.sh --native-only
 
 # The test run plays the opening by itself, so the vector programs of the menus and of a stage are recorded and compiled
 # into the build: it answers the memory card question, starts a new game and moves through the first stage.
-options=(--native-only)
+# Widescreen: the translation holds the game's own projection and the 16:9 one, and the player's picture shape picks
+# (mmx8-widescreen.txt; the launcher's Widescreen setting and the quick menu switch it without a new build).
+options=(--native-only --toggles "$here/mmx8-widescreen.txt")
 frames=14400
 if [ "$explore" = 1 ]; then
   rm -rf "$game/shots"

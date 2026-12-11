@@ -915,6 +915,7 @@ void menu_paint(bool show_again = true) {
         v.scale_next = g_scale_next;
         v.scale_locked = false;
         v.fps = g_fps;
+        v.widescreen = ps2::g_options.widescreen;
         v.sharp_now = g_sharp_now;
         v.sharp_next = g_sharp_next;
         v.sharp_locked = g_sharp_locked;
@@ -1118,6 +1119,22 @@ void menu_command(quickmenu::Command c, int step) {
         rewrite_keys_file([](const std::string &t) { return keymap::with_fps(t, g_fps); }, "frame rate");
         set_notice(g_fps ? "Frame rate " + std::to_string(g_fps) : std::string("Frame rate: the game's own"));
         std::fprintf(stderr, "[menu] frame rate %d\n", g_fps);
+        break;
+    }
+    case Command::aspect: {
+        const bool wide = !ps2::g_options.widescreen;
+        ps2::g_options.widescreen = wide;
+        g_keys.widescreen = wide ? 1 : 0;
+        rewrite_keys_file([wide](const std::string &t) { return keymap::with_widescreen(t, wide); }, "picture shape");
+        g_tex_w = g_tex_h = 0;  // (the SDL renderer sets its picture shape again)
+        // a plain window takes the new shape around the same height; full screen and a maximized window stay as they are
+        if (!(SDL_GetWindowFlags(g_window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED))) {
+            int w = 0, h = 0;
+            SDL_GetWindowSize(g_window, &w, &h);
+            if (h > 0) SDL_SetWindowSize(g_window, h * (wide ? 16 : 4) / (wide ? 9 : 3), h);
+        }
+        set_notice(wide ? "Picture shape 16:9 (widescreen)" : "Picture shape 4:3");
+        std::fprintf(stderr, "[menu] picture shape %s\n", wide ? "16:9" : "4:3");
         break;
     }
     case Command::sharp_2d:
@@ -1950,6 +1967,9 @@ bool open_window(bool fullscreen) {
     if (!g_sharp_locked && g_keys.sharp_2d >= 0) ps2::os::set_env("PS2_SHARP_2D", std::to_string(g_keys.sharp_2d));
     g_sharp_now = ps2::os::env("PS2_SHARP_2D").empty() ? 1 : std::clamp(std::atoi(ps2::os::env("PS2_SHARP_2D").c_str()), 0, 2);
     g_sharp_next = g_sharp_locked ? g_sharp_now : (g_keys.sharp_2d >= 0 ? g_keys.sharp_2d : g_sharp_now);
+    // the picture shape: --widescreen, else the 'widescreen' line of keys.ini (the quick menu switches it while the game runs)
+    if (!ps2::g_options.widescreen && g_keys.widescreen == 1) ps2::g_options.widescreen = true;
+    if (ps2::g_options.widescreen) std::fprintf(stderr, "[video] picture shape 16:9\n");
     Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
 #ifdef __APPLE__
     if (!std::getenv("PS2_SDL_RENDERER")) flags |= SDL_WINDOW_METAL;

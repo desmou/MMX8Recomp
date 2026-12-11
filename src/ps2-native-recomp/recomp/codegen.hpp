@@ -15,7 +15,9 @@ namespace recomp {
 
 // An instruction the game's patch file (PCSX2 .pnach) switches at run time: the translation holds both versions, and the one
 // that runs depends on a 16-bit game variable (see scripts/pnach.py, "toggle"). `word` is the version used while the
-// variable at `cond_addr` equals `value`; the other version is the instruction in the ELF.
+// variable at `cond_addr` equals `value`; the other version is the instruction in the ELF. A `cond_addr` of kToggleWidescreen
+// switches on the player's picture shape instead (ps2::widescreen_on(): a 16:9 patch that can be turned on and off while playing).
+inline constexpr std::uint32_t kToggleWidescreen = 0xFFFFFFFFu;
 struct Toggle {
     std::uint32_t word{};
     std::uint32_t cond_addr{};

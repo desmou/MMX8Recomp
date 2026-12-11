@@ -168,6 +168,7 @@ const char *sharp_2d_word(int sharp) {
     return kWords[sharp >= 0 && sharp <= 2 ? sharp : 1];
 }
 
+std::string with_widescreen(const std::string &file_text, bool on) { return with_line(file_text, "widescreen", std::string("widescreen = ") + (on ? "on" : "off")); }
 std::string with_sharp_2d(const std::string &file_text, int sharp) { return with_line(file_text, "sharp2d", std::string("sharp_2d = ") + sharp_2d_word(sharp)); }
 
 bool is_reserved(int input) {
@@ -293,6 +294,13 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             else bad("fps is off, 120, 180 or 240, ignored");
             continue;
         }
+        if (name == "widescreen") {
+            const std::string v = squash(value);
+            if (v == "on" || v == "1" || v == "yes" || v == "169") config.widescreen = 1;
+            else if (v == "off" || v == "0" || v == "no" || v == "43") config.widescreen = 0;
+            else bad("widescreen is on or off, ignored");
+            continue;
+        }
         if (name == "sharp2d") {
             const std::string v = squash(value);
             int found = -1;
@@ -404,6 +412,9 @@ std::string default_file_text() {
         "# game's as well, for a screen that refreshes that fast (the game itself runs as before, and its picture comes about a hundredth of a\n"
         "# second later). The quick menu (F1) writes it here. The environment variable PS2_FPS, when it is set, wins over this line.\n"
         "# fps = off\n"
+        "\n# The picture shape: on fills a 16:9 screen (a game with a widescreen patch built in shows more at the sides; others are\n"
+        "# stretched), off is the console's 4:3. The quick menu (F1) switches it while you play and writes it here. --widescreen wins over off.\n"
+        "# widescreen = off\n"
         "\n# Text, icons and menus drawn at the console's own size, when the inner resolution is above 1: soft (plain bilinear, as\n"
         "# before), sharp (the default: each texel keeps its colour, its edges stay smooth) or sharpest. Used when the game starts;\n"
         "# the quick menu (F1) writes it here. PS2_SHARP_2D (0, 1, 2), when it is set, wins over this line.\n"

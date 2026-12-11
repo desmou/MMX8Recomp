@@ -17,6 +17,11 @@ std::uint32_t video_scale();
 inline constexpr std::uint32_t kMaxVideoFps = 480;
 void set_video_fps(std::uint32_t fps);
 std::uint32_t video_fps();
+// The shape of the shown picture. 16:9 when the player chose widescreen (g_options.widescreen), except while a film plays: a film
+// is made 4:3 and is shown that shape, with black bars at the sides. set_film_playing is fed once a refresh (kernel.cpp).
+void set_film_playing(bool on);
+bool picture_wide();
+float picture_aspect();  // 16/9 or 4/3
 // The pictures given to the screen since the start: the game's own and the ones made between them (the window's title shows their rate).
 void count_picture_shown();
 std::uint64_t pictures_shown();

@@ -22,10 +22,10 @@
     "label": "Download build tools and build the game from your disc",
     "keeps_copy": true,
     "done": [
-      "{data}/Installations/502427e5490dd30d/SLUS-20960/ready",
-      "{data}/Installations/502427e5490dd30d/SLUS-20960/build/native-mmx8/ps2run.exe",
-      "{data}/Installations/502427e5490dd30d/SLUS-20960/build/native-mmx8/SDL2.dll",
-      "{data}/Installations/502427e5490dd30d/SLUS-20960/games/mmx8/disc.iso"
+      "{data}/Installations/567b3023aaa8e6bc/SLUS-20960/ready",
+      "{data}/Installations/567b3023aaa8e6bc/SLUS-20960/build/native-mmx8/ps2run.exe",
+      "{data}/Installations/567b3023aaa8e6bc/SLUS-20960/build/native-mmx8/SDL2.dll",
+      "{data}/Installations/567b3023aaa8e6bc/SLUS-20960/games/mmx8/disc.iso"
     ]
   },
   "saves": ["{data}/Memory Cards/mmx8.ps2", "{data}/keys.ini"],
@@ -45,6 +45,18 @@
         {"label": "Automatic", "args": []},
         {"label": "Windowed", "args": ["--windowed"]},
         {"label": "Fullscreen", "args": ["--fullscreen"]}
+      ]
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "group": "Display",
+      "help": "Widescreen (experimental) shows more of each stage at the sides. The status bar, text and menus are stretched; films stay 4:3. F1 switches it during play.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Original (4:3)", "args": ["--aspect=4:3"]},
+        {"label": "Widescreen (16:9)", "args": ["--aspect=16:9"]}
       ]
     },
     {

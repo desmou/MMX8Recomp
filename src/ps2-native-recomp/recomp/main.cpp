@@ -125,7 +125,8 @@ std::vector<std::pair<std::string, std::filesystem::path>> read_programs(const s
     return found;
 }
 
-// One switched instruction per line: ADDRESS WORD COND_ADDRESS VALUE, all hex; '#' starts a comment.
+// One switched instruction per line: ADDRESS WORD COND_ADDRESS VALUE, all hex; '#' starts a comment. ADDRESS WORD widescreen
+// switches on the picture shape the player chose (16:9: WORD, 4:3: the ELF's instruction).
 std::map<std::uint32_t, Toggle> read_toggles(const std::string &path) {
     std::ifstream in(ps2::os::path(path));
     if (!in) throw std::runtime_error("cannot read " + path);
@@ -134,7 +135,14 @@ std::map<std::uint32_t, Toggle> read_toggles(const std::string &path) {
         text = text.substr(0, text.find('#'));
         std::istringstream fields(text);
         std::uint32_t address, word, cond, value;
-        if (!(fields >> std::hex >> address >> word >> cond >> value)) continue;
+        std::string condition;
+        if (!(fields >> std::hex >> address >> word >> condition)) continue;
+        if (condition == "widescreen") {
+            toggles[address] = {word, kToggleWidescreen, 1};
+            continue;
+        }
+        std::istringstream rest(condition);
+        if (!(rest >> std::hex >> cond) || !(fields >> std::hex >> value)) throw std::runtime_error(path + ": a line is not ADDRESS WORD COND_ADDRESS VALUE: " + text);
         toggles[address] = {word, cond, static_cast<std::uint16_t>(value)};
     }
     return toggles;

@@ -1,12 +1,12 @@
 # Mega Man X8 Recomp
 
 [![GitHub stars](https://img.shields.io/github/stars/desmou/MMX8Recomp?style=flat)](https://github.com/desmou/MMX8Recomp)
-[![Windows preview 0.1.1](https://img.shields.io/badge/Windows_preview-v0.1.1-blue)](https://github.com/desmou/MMX8Recomp/releases/tag/v0.1.1)
+[![Windows preview 0.2.0](https://img.shields.io/badge/Windows_preview-v0.2.0-blue)](https://github.com/desmou/MMX8Recomp/releases/tag/v0.2.0)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-**Mega Man X8** for PlayStation 2 runs natively on PC using a copy you build from your own disc, at up to 4K and 240 frames per second. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMX8Recomp/releases/download/v0.1.1/Mega-Man-X8-Recomp-Windows-x64.exe) · [0.1.1 release notes](release/notes-0.1.1.md)
+**Mega Man X8** for PlayStation 2 runs natively on PC using a copy you build from your own disc, at up to 4K and 240 frames per second, with optional widescreen. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMX8Recomp/releases/download/v0.2.0/Mega-Man-X8-Recomp-Windows-x64.exe) · [0.2.0 release notes](release/notes-0.2.0.md)
 
 > **USA PlayStation 2 disc required.** Use an `.iso` image of your own disc, serial `SLUS-20960`. Convert a CHD or CSO copy to ISO first. The launcher contains no game data.
 
@@ -79,7 +79,18 @@ Choose the settings in the launcher's **Graphics** page, or press **F1** during 
 - **Frame rate** shows pictures made between the game's own 60 a second, for 120, 180 or 240 pictures a second on a screen that refreshes that fast. The game itself runs at its original speed, and its picture arrives about a hundredth of a second later. Original turns this off.
 - **Picture look** chooses how the picture is enlarged to the window: sharp, crisp or soft, each with or without smoothed edges. **F2** steps through the looks during play.
 - **Text and menus** sets how sharply the 2D parts are drawn above 1×.
+- **Aspect ratio** chooses the console's 4:3 picture or **Widescreen (16:9)**. See [Widescreen](#widescreen-experimental) below. The quick menu's **Picture shape** switches it during play.
 - **Window mode** opens the game in a window or fullscreen. **F11** switches during play.
+
+### Widescreen (experimental)
+
+Widescreen is off when you first install. With it on, the game's 3D view is widened so each stage shows more at the sides, with nothing stretched. It switches without rebuilding the game, so you can turn it on and off at any time.
+
+- The status bar, text, menus, the title screen and character portraits are drawn flat on the screen, and they are stretched to the wider picture.
+- The opening films are shown 4:3 with black bars at the sides.
+- Testing covered the opening, the title screen, the menus and the first stage. Later stages, bosses and the ending have not been checked in widescreen. If a scene looks wrong, switch **Picture shape** back to 4:3 and please report the stage and what you saw.
+
+The widened view comes from nemesis2000's widescreen patch in PCSX2's community collection, built into the game as three instructions that switch on and off (`scripts/mmx8-widescreen.txt`).
 
 ## Controls
 
@@ -103,7 +114,7 @@ Press **F1** and choose **Keys** to see or change them during play, or use **Con
 
 ## Known limitations
 
-Testing covered setup from the disc on one Windows 11 PC with an Nvidia card, the standalone and RecompLauncher command paths, the title screen, menus and the opening stage at 4K and 120 frames per second. A complete playthrough, hands-on controller testing, AMD and Intel graphics cards and Windows 10 remain open. Pictures made between the game's own can show brief artefacts around fast-moving objects and at scene changes. A scene the setup's test run did not reach compiles its vector programs the first time it is shown, which can stutter once. The game does not offer a widescreen mode. The launcher is unsigned, so Windows SmartScreen may ask before opening it.
+Testing covered setup from the disc on one Windows 11 PC with an Nvidia card, the standalone and RecompLauncher command paths, the title screen, menus and the opening stage at 4K and 120 frames per second. A complete playthrough, hands-on controller testing, AMD and Intel graphics cards and Windows 10 remain open. Pictures made between the game's own can show brief artefacts around fast-moving objects and at scene changes. A scene the setup's test run did not reach compiles its vector programs the first time it is shown, which can stutter once. Widescreen is experimental: the status bar, text and menus are stretched, and only the opening and the first stage were checked. The launcher is unsigned, so Windows SmartScreen may ask before opening it.
 
 ## Building from source
 
