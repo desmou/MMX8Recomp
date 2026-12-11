@@ -353,7 +353,8 @@ struct Motion {
 
 struct Shot {
     double due = 0.0;  // milliseconds on the steady clock
-    float t = 0.0f;    // 0: the game's own picture; else a made one, this far from the picture before to the new one
+    float t = 0.0f;    // 0: the game's own picture; above: a made one, this far from the picture before to the new one; below: the picture
+                       // before once more (nothing can be made for a picture that stands, a video, a cut: the screen still gets the rate)
 };
 
 struct Globals {
@@ -386,12 +387,13 @@ struct Globals {
     double refresh = 1000.0 / 59.94;  // the time between two of the game's refreshes, as measured (kept within 3 % of the console's)
     double base = 0.0, period = 1000.0 / 59.94;
     int repeats = 0, count_before = 1;  // the refreshes the picture at hand has been shown again, and how many the one before stood for
+    int stood = 0;                      // of `repeats`, the refreshes with a picture that was shown itself (the clock went on with each)
     int fast = 0;
     double reach_ms = 4.0;   // how long after a picture is handed over this thread comes to it, evened out (its own waits not counted)
     double submit_ms = 1.0;  // how long giving the chip a frame's work takes, evened out
     double settled_ms = 0.0; // how long settle() took for the picture at hand
     double drop_ms = 4.0;    // a made picture this long past its time is not shown any more
-    std::uint64_t made = 0, real = 0, late = 0;
+    std::uint64_t made = 0, real = 0, again = 0, late = 0;
     // PS2_FG_LOG: the times between the pictures shown
     double last_shown = 0.0, gap_sum = 0.0, gap_square = 0.0, gap_worst = 0.0;
     std::uint64_t gap_count = 0;
@@ -842,6 +844,10 @@ void show(const Shot &s) {
         words[2] = out_base();
         words[4] = 0;
         ++g.made;
+    } else if (s.t < 0.0f) {
+        words[2] = g.prev;
+        words[4] = 0;
+        ++g.again;
     } else {
         ++g.real;
     }
@@ -859,6 +865,7 @@ void show(const Shot &s) {
 #ifndef __EMSCRIPTEN__
     wgpuSurfacePresent(g_surface);
 #endif
+    ps2::count_picture_shown();
     wgpuTextureViewRelease(target);
     wgpuTextureRelease(st.texture);
     const double now = now_ms();
@@ -888,7 +895,7 @@ void show_front() {
     const double begun = now_ms();
     if (begun - s.due > 3.0) ++g.late;
     show(s);
-    const int place = s.t > 0.0f ? std::clamp(static_cast<int>(s.t * 8.0f + 0.5f), 1, 7) : 8;
+    const int place = s.t > 0.0f ? std::clamp(static_cast<int>(s.t * 8.0f + 0.5f), 1, 7) : s.t < 0.0f ? 0 : 8;
     g.behind[place] += begun - s.due;
     g.took[place] += now_ms() - begun;
     ++g.behind_count[place];
@@ -904,7 +911,9 @@ void tick(double spin) {
             if (s.due - now > spin) return;
             wait_until_ms(s.due);
             spin = 0.0;
-        } else if (s.t > 0.0f && now - s.due > g.drop_ms) {  // a made picture whose time is long past (this thread was held up): the next one is due
+        } else if (s.t > 0.0f ? now - s.due > g.drop_ms : s.t < 0.0f && g.shots.size() > 1 && now > g.shots[1].due - 1.0) {
+            // a made picture whose time is long past (this thread was held up): the next one is due. The picture before once more
+            // is the picture the screen has, so it is only left out when the next one's time has come.
             g.shots.pop_front();
             ++g.late;
             continue;
@@ -925,7 +934,7 @@ void settle() {
             const Shot &s = g.shots.front();
             const double now = now_ms();
             if (s.due - now > 2.5) {
-                if (s.t > 0.0f) {
+                if (s.t != 0.0f) {
                     g.shots.pop_front();
                     ++g.late;
                     continue;
@@ -974,19 +983,28 @@ bool schedule(const DisplaySource &src, const std::uint32_t blit[8], bool have_p
         g.shots.clear();
         return false;
     }
-    if (g.shown && g.shown == shown_before) {  // the same scene once more (a game that draws every second picture): the screen has it
+    // The same scene once more. A game that draws every second picture: the pictures made for the first go on, the screen has it. With
+    // none waiting it is a picture that stands (a menu, a pause; what is drawn over the scene may still change): it is shown like any
+    // other that nothing can be made for, and the count of the refreshes goes on for the scene that comes next.
+    const bool again = g.shown && g.shown == shown_before;
+    if (again) {
         ++g.repeats;
-        submit();
-        return true;
+        if (!g.shots.empty() || src.halved) {
+            submit();
+            return true;
+        }
     }
     // How many refreshes a picture of the game stands for is counted, not timed: the picture before this one did for `count`. The next
     // is taken to do for the fewer of the last two (one picture the game was late with does not stretch the ones after it: pictures
     // set over too long a time would have to be left out when the game's next one comes, ones set over too short a time only stand).
-    const int count = std::min(g.repeats + 1, 4);
-    g.repeats = 0;
-    const int refreshes = std::min(count, g.count_before);
-    g.count_before = count;
-    g.period = refreshes * g.refresh;
+    const int count = std::min(g.repeats + 1 - g.stood, 4);
+    double period = g.refresh;  // a picture that stands does for one refresh
+    if (!again) {
+        g.repeats = 0;
+        const int refreshes = std::min(count, g.count_before);
+        g.count_before = count;
+        period = g.period = refreshes * g.refresh;
+    }
     // The first picture is shown this long after the game handed its picture over: the time this thread takes to come to it and to
     // give the chip the frame's work, and a millisecond and a half more, so a picture that comes a little late is still in time.
     // (This thread comes to a picture some milliseconds after the game hands it over: it draws the picture's commands first. Longer
@@ -996,23 +1014,27 @@ bool schedule(const DisplaySource &src, const std::uint32_t blit[8], bool have_p
     const double lead = std::clamp(1.5 + g.reach_ms + g.submit_ms, 2.0, 16.0);
     // No more pictures than fit: the last one of a picture's row must be shown before this thread comes to the game's next picture,
     // or it falls behind the game's.
-    int factor = std::clamp(static_cast<int>(std::lround(target * g.period / 1000.0)), 1, 8);
-    while (factor > 1 && g.period / factor < lead - g.reach_ms + 0.5) --factor;
-    const double wanted = posted + lead, passed = count * g.refresh;
+    int factor = std::clamp(static_cast<int>(std::lround(target * period / 1000.0)), 1, 8);
+    while (factor > 1 && period / factor < lead - g.reach_ms + 0.5) --factor;
+    // (the clock has gone on with each picture that stood: `stood` of the refreshes counted are in it already)
+    const double wanted = posted + lead, passed = (again ? 1 : count) * g.refresh;
     if (!g.have_clock || std::fabs(wanted - (g.base + passed)) > 0.5 * g.refresh) g.base = wanted;
     else g.base += passed + 0.1 * (wanted - (g.base + passed));
     g.have_clock = true;
-    g.drop_ms = std::max(2.0, 0.5 * g.period / factor);
+    g.stood = again ? g.stood + 1 : 0;
+    g.drop_ms = std::max(2.0, 0.5 * period / factor);
 
-    Motion *m = motion_of(g.shown);
-    const bool made = factor > 1 && can_make_from(m, shown_before, src, have_previous);
+    Motion *m = again ? nullptr : motion_of(g.shown);
+    const bool made = !again && factor > 1 && can_make_from(m, shown_before, src, have_previous);
     std::memcpy(g.blit, blit, sizeof g.blit);
     g.cur = blit[2];
     g.prev = blit[3];
     g.shot_slot = made ? static_cast<int>(m - g.motion) : -1;
-    const double step = g.period / factor;
+    const double step = period / factor;
     if (made)
         for (int k = 1; k < factor; ++k) g.shots.push_back(Shot{g.base + (k - 1) * step, static_cast<float>(k) / static_cast<float>(factor)});
+    else if (have_previous && !src.halved)  // nothing to make: the picture before stays for those times, shown again, so the rate is the asked one
+        for (int k = 1; k < factor; ++k) g.shots.push_back(Shot{g.base + (k - 1) * step, -1.0f});
     g.shots.push_back(Shot{g.base + (factor - 1) * step, 0.0f});
     submit();  // the frame's work starts on the chip now; the pictures follow at their times
     g.submit_ms += 0.1 * (std::min(now_ms() - now, 8.0) - g.submit_ms);
@@ -1021,6 +1043,22 @@ bool schedule(const DisplaySource &src, const std::uint32_t blit[8], bool have_p
     if (log) {
         static std::uint64_t pictures = 0, with = 0;
         with += made;
+        // why none was made, counted: no scene known for the picture, a scene that stands still, a cut, another scene shown before,
+        // no picture before, a picture of half the lines, too large
+        static std::uint32_t why[8] = {};
+        if (!made) {
+            const int reason = factor <= 1 ? 0 : !m ? 1 : !m->moving ? 2 : !m->before ? 3 : m->before != shown_before ? 4 : !have_previous ? 5 : src.halved ? 6 : 7;
+            ++why[reason];
+        }
+        if ((pictures + 1) % 300 == 0) {
+            static std::uint64_t made_before = 0, real_before = 0, again_before = 0;
+            std::fprintf(stderr, "[fg] shown: %llu of the game's, %llu made, %llu once more. None made: %u no time, %u standing (no motion picture), %u nothing moved, %u a cut, "
+                         "%u another scene before, %u no picture before, %u half lines, %u too large\n", static_cast<unsigned long long>(g.real - real_before),
+                         static_cast<unsigned long long>(g.made - made_before), static_cast<unsigned long long>(g.again - again_before), why[0], why[1], why[2], why[3], why[4], why[5],
+                         why[6], why[7]);
+            made_before = g.made, real_before = g.real, again_before = g.again;
+            std::memset(why, 0, sizeof why);
+        }
         if (++pictures % 300 == 0) {
             const double n = static_cast<double>(std::max<std::uint64_t>(g.gap_count, 1)), even = g.gap_sum / n;
             std::fprintf(stderr, "[fg] %llu of the last 300 pictures had pictures made before them (%d for each), %llu late or left out; the game's come every %.2f ms "

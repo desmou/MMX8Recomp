@@ -1558,7 +1558,7 @@ double resident_mb() {
 }
 
 void show_speed() {
-    static std::uint64_t start = 0, frames = 0;
+    static std::uint64_t start = 0, frames = 0, shown_start = 0;
     static double cpu_start = 0.0, gpu_start = 0.0;
     const std::uint64_t now = SDL_GetPerformanceCounter();
     const int cur_scale = static_cast<int>(ps2::video_scale());
@@ -1568,6 +1568,7 @@ void show_speed() {
     }
     if (!start) {
         start = now;
+        shown_start = ps2::pictures_shown();
         cpu_start = process_cpu_seconds();
         gpu_start = ps2::gpu_busy_ms();
     }
@@ -1579,7 +1580,13 @@ void show_speed() {
     const double queued = queued_ms();
     char stretched[40] = "";  // "audio 62 ms" is the game's sound waiting; when it is played slower, by how much
     if (g_pipe && g_pipe->tempo() < 0.995) std::snprintf(stretched, sizeof stretched, ", stretched x%.1f", 1.0 / g_pipe->tempo());
-    std::snprintf(title, sizeof title, "ps2-native-recomp  %.1f fps  CPU %.0f%%  GPU %.0f%%  RAM %.0f MB  audio %.0f ms%s", static_cast<double>(frames) / seconds,
+    // with a higher rate asked for, the rate of the pictures the screen gets, and the game's own after it
+    const std::uint64_t shown = ps2::pictures_shown();
+    char rate[48];
+    if (g_fps) std::snprintf(rate, sizeof rate, "%.1f fps (game %.1f)", static_cast<double>(shown - shown_start) / seconds, static_cast<double>(frames) / seconds);
+    else std::snprintf(rate, sizeof rate, "%.1f fps", static_cast<double>(frames) / seconds);
+    shown_start = shown;
+    std::snprintf(title, sizeof title, "ps2-native-recomp  %s  CPU %.0f%%  GPU %.0f%%  RAM %.0f MB  audio %.0f ms%s", rate,
                   (cpu - cpu_start) / seconds * 100.0, (gpu - gpu_start) / (seconds * 10.0), resident_mb(), queued, stretched);
     g_speed_title = title;
     refresh_title();

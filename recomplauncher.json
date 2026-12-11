@@ -22,10 +22,10 @@
     "label": "Download build tools and build the game from your disc",
     "keeps_copy": true,
     "done": [
-      "{data}/Installations/359c05ec701664c2/SLUS-20960/ready",
-      "{data}/Installations/359c05ec701664c2/SLUS-20960/build/native-mmx8/ps2run.exe",
-      "{data}/Installations/359c05ec701664c2/SLUS-20960/build/native-mmx8/SDL2.dll",
-      "{data}/Installations/359c05ec701664c2/SLUS-20960/games/mmx8/disc.iso"
+      "{data}/Installations/502427e5490dd30d/SLUS-20960/ready",
+      "{data}/Installations/502427e5490dd30d/SLUS-20960/build/native-mmx8/ps2run.exe",
+      "{data}/Installations/502427e5490dd30d/SLUS-20960/build/native-mmx8/SDL2.dll",
+      "{data}/Installations/502427e5490dd30d/SLUS-20960/games/mmx8/disc.iso"
     ]
   },
   "saves": ["{data}/Memory Cards/mmx8.ps2", "{data}/keys.ini"],

@@ -1,12 +1,12 @@
 # Mega Man X8 Recomp
 
 [![GitHub stars](https://img.shields.io/github/stars/desmou/MMX8Recomp?style=flat)](https://github.com/desmou/MMX8Recomp)
-[![Windows preview 0.1.0](https://img.shields.io/badge/Windows_preview-v0.1.0-blue)](https://github.com/desmou/MMX8Recomp/releases/tag/v0.1.0)
+[![Windows preview 0.1.1](https://img.shields.io/badge/Windows_preview-v0.1.1-blue)](https://github.com/desmou/MMX8Recomp/releases/tag/v0.1.1)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-**Mega Man X8** for PlayStation 2 runs natively on PC using a copy you build from your own disc, at up to 4K and 240 frames per second. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMX8Recomp/releases/download/v0.1.0/Mega-Man-X8-Recomp-Windows-x64.exe) · [0.1.0 release notes](release/notes-0.1.0.md)
+**Mega Man X8** for PlayStation 2 runs natively on PC using a copy you build from your own disc, at up to 4K and 240 frames per second. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMX8Recomp/releases/download/v0.1.1/Mega-Man-X8-Recomp-Windows-x64.exe) · [0.1.1 release notes](release/notes-0.1.1.md)
 
 > **USA PlayStation 2 disc required.** Use an `.iso` image of your own disc, serial `SLUS-20960`. Convert a CHD or CSO copy to ISO first. The launcher contains no game data.
 

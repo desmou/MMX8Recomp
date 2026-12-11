@@ -130,6 +130,7 @@ void (*g_state_complete)(bool, bool) = nullptr;
 
 std::atomic<std::uint32_t> g_video_options{0};
 std::atomic<std::uint32_t> g_video_scale{1};
+std::atomic<std::uint64_t> g_pictures_shown{0};
 
 std::uint64_t next_event_time() {
     std::uint64_t t = UINT64_MAX;
@@ -552,6 +553,8 @@ void set_video_scale(std::uint32_t scale) { g_video_scale.store(scale, std::memo
 void set_video_fps(std::uint32_t fps) { gs::fg::set_target(static_cast<int>(std::min(fps, kMaxVideoFps))); }
 std::uint32_t video_fps() { return static_cast<std::uint32_t>(gs::fg::target()); }
 std::uint32_t video_scale() { return g_video_scale.load(std::memory_order_relaxed); }
+void count_picture_shown() { g_pictures_shown.fetch_add(1, std::memory_order_relaxed); }
+std::uint64_t pictures_shown() { return g_pictures_shown.load(std::memory_order_relaxed); }
 
 namespace {
 

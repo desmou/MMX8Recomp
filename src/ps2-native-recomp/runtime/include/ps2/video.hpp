@@ -17,4 +17,7 @@ std::uint32_t video_scale();
 inline constexpr std::uint32_t kMaxVideoFps = 480;
 void set_video_fps(std::uint32_t fps);
 std::uint32_t video_fps();
+// The pictures given to the screen since the start: the game's own and the ones made between them (the window's title shows their rate).
+void count_picture_shown();
+std::uint64_t pictures_shown();
 }

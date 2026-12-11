@@ -3563,6 +3563,7 @@ void run(Job &j) {
 #endif
     if (j.view) {
         wgpuSurfacePresent(g_surface);
+        ps2::count_picture_shown();
         wgpuTextureViewRelease(j.view);
         wgpuTextureRelease(j.texture);
     }
@@ -6642,7 +6643,8 @@ bool present(const DisplaySource &src) {
     static const std::string skip_asked = os::env("PS2_PRESENT_SKIP");
     static const bool check_same = skip_asked == "check";  // PS2_PRESENT_SKIP=check: present every picture, but prove each "unchanged" call by reading the picture back
     static const bool skip_same = check_same || (skip_asked.empty() ? kSkipSamePictures : skip_asked != "0");
-    if (skip_same && !g_live) {
+    // (not with a higher rate asked for: there a picture that stands is shown as often as one that moves, framegen.inc)
+    if (skip_same && !g_live && !fg::target()) {
         std::uint32_t key[29];
         picture_key(src, key);
         const std::uint64_t work = picture_work();
@@ -6736,6 +6738,7 @@ bool present(const DisplaySource &src) {
             wt::Scope s(wt::kPresent);
             wgpuSurfacePresent(g_surface);
         }
+        ps2::count_picture_shown();
 #endif
         ps2::hitch::enter_present_stage(nullptr);
         if (log.on) log.lap(log.present);
