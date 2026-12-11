@@ -236,6 +236,10 @@ class Manifest(unittest.TestCase):
         accepted |= {"--look=" + word for word in words(self.launcher, "look_words")}
         accepted |= {"--sharp-2d=" + word for word in words(self.launcher, "sharp_words")}
         accepted |= {"--aspect=4:3", "--aspect=16:9"}
+        accepted |= {"--vsync=" + word for word in words(self.launcher, "sync_words")}
+        accepted |= {"--fps-counter=" + word for word in words(self.launcher, "counter_words")}
+        zones = re.search(r"const int zones\[\] = \{([0-9, ]+)\};", self.launcher).group(1)
+        accepted |= {"--stick-deadzone=" + zone.strip() for zone in zones.split(",")}
         for option in ("--aspect=4:3", "--aspect=16:9"):
             self.assertIn(f'L"{option}"', self.launcher)
         seen = set()
@@ -246,7 +250,8 @@ class Manifest(unittest.TestCase):
                 self.assertLessEqual(set(choice["args"]), accepted, choice["label"])
                 seen.update(choice["args"])
         self.assertEqual(seen, accepted)
-        for option in ("--windowed", "--fullscreen", "--scale=", "--fps=", "--look=", "--sharp-2d="):
+        for option in ("--windowed", "--fullscreen", "--scale=", "--fps=", "--look=", "--sharp-2d=", "--vsync=",
+                       "--fps-counter=", "--stick-deadzone="):
             self.assertIn(f'L"{option}', self.launcher)
 
     def test_setting_words_are_the_games(self):

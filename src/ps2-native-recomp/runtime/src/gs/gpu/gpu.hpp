@@ -56,6 +56,7 @@ bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::ui
 bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 bool attach_surface(const SurfaceTarget &target);
 void resize_surface(std::uint32_t width, std::uint32_t height);
+void set_vsync(int mode);  // ps2/video.hpp: the present mode for it, at once
 bool has_surface();
 bool present(const DisplaySource &src);
 // Pictures between the game's pictures (../framegen.hpp). frame_boundary: the end of a picture, before it is shown or read (null: nothing

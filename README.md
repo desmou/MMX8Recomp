@@ -6,7 +6,7 @@
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-**Mega Man X8** for PlayStation 2 runs natively on PC using a copy you build from your own disc, at up to 4K and 240 frames per second, with optional widescreen. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMX8Recomp/releases/download/v0.2.0/Mega-Man-X8-Recomp-Windows-x64.exe) · [0.2.0 release notes](release/notes-0.2.0.md)
+**Mega Man X8** for PlayStation 2 runs natively on PC using a copy you build from your own disc, at up to 4K and 240 frames per second, with optional widescreen. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMX8Recomp/releases/download/v0.3.0/Mega-Man-X8-Recomp-Windows-x64.exe) · [0.3.0 release notes](release/notes-0.3.0.md)
 
 > **USA PlayStation 2 disc required.** Use an `.iso` image of your own disc, serial `SLUS-20960`. Convert a CHD or CSO copy to ISO first. The launcher contains no game data.
 
@@ -59,7 +59,9 @@ Press **Play**. The installed game can run offline. Save to the memory card from
 
 ### Updating
 
-**Build & updates → Check for Updates…** opens the project's Releases page. Download the new EXE, close the game and the old launcher, open the new EXE, click **Use existing installation…** and select the folder containing the installed launcher. The new version rebuilds the game from the disc image your installation kept. Your memory card, quick saves and settings stay. Under RecompLauncher, that launcher brings the updates.
+From version 0.3.0 the standalone launcher updates itself. It checks once a day, or when you click **Build & updates → Check for Updates…**, shows the release notes, and downloads and installs the new launcher after verifying it against the project's update key. The new version then rebuilds the game from the disc image your installation kept. Your memory card, quick saves and settings stay. Clear **Check for launcher updates automatically** to turn the daily check off.
+
+From 0.2.0 or older, update by hand once: download the new EXE, close the game and the old launcher, open the new EXE, click **Use existing installation…** and select the folder containing the installed launcher. Under RecompLauncher, that launcher brings the updates.
 
 ## Saves and removal
 
@@ -79,22 +81,26 @@ Choose the settings in the launcher's **Graphics** page, or press **F1** during 
 - **Frame rate** shows pictures made between the game's own 60 a second, for 120, 180 or 240 pictures a second on a screen that refreshes that fast. The game itself runs at its original speed, and its picture arrives about a hundredth of a second later. Original turns this off.
 - **Picture look** chooses how the picture is enlarged to the window: sharp, crisp or soft, each with or without smoothed edges. **F2** steps through the looks during play.
 - **Text and menus** sets how sharply the 2D parts are drawn above 1×.
-- **Aspect ratio** chooses the console's 4:3 picture or **Widescreen (16:9)**. See [Widescreen](#widescreen-experimental) below. The quick menu's **Picture shape** switches it during play.
-- **Window mode** opens the game in a window or fullscreen. **F11** switches during play.
+- **Aspect ratio** chooses the console's 4:3 picture or **Widescreen (16:9)**. See [Widescreen](#widescreen) below. The quick menu's **Picture shape** switches it during play.
+- **VSync** sets how pictures wait for the screen. **Fast** shows the newest picture at each refresh, with no tearing and no waiting. **On** makes every picture wait for a refresh. **Off** shows each picture at once, and a tear line can show.
+- **FPS counter** shows two rates in the top left corner: the pictures shown on the screen (amber) and the game's own frames (green). **Rates and frame times** adds a graph of the time between the last pictures, in the same colours, with faint lines at 60 and 30 a second.
+- **Window mode** opens the game in a window or fullscreen. **F11** or **Alt+Enter** switches during play.
 
-### Widescreen (experimental)
+On a laptop with two graphics chips, the game asks Windows for the faster one.
 
-Widescreen is off when you first install. With it on, the game's 3D view is widened so each stage shows more at the sides, with nothing stretched. It switches without rebuilding the game, so you can turn it on and off at any time.
+### Widescreen
 
-- The status bar, text, menus, the title screen and character portraits are drawn flat on the screen, and they are stretched to the wider picture.
-- The opening films are shown 4:3 with black bars at the sides.
+Widescreen is off when you first install. With it on, the game's 3D view is widened so each stage shows more at the sides, and nothing is stretched. It switches without rebuilding the game, so you can turn it on and off at any time.
+
+- The status bar, the message window, character portraits and the pause menus keep their own shape, in the middle of the wider picture.
+- Screens with no 3D, such as the title screen and the main menus, and the opening films are shown 4:3 with black bars at the sides.
 - Testing covered the opening, the title screen, the menus and the first stage. Later stages, bosses and the ending have not been checked in widescreen. If a scene looks wrong, switch **Picture shape** back to 4:3 and please report the stage and what you saw.
 
 The widened view comes from nemesis2000's widescreen patch in PCSX2's community collection, built into the game as three instructions that switch on and off (`scripts/mmx8-widescreen.txt`).
 
 ## Controls
 
-A controller works as soon as it is plugged in; its buttons are those of the PlayStation pad in the same places. The keyboard and mouse stand for the pad's buttons as follows.
+A controller works as soon as it is plugged in; its buttons are those of the PlayStation pad in the same places. If a stick drifts, raise **Controls → Stick dead zone** in the launcher, or **Stick dead zone** in the quick menu. The keyboard and mouse stand for the pad's buttons as follows.
 
 | PlayStation button | Default keys |
 | --- | --- |
@@ -110,11 +116,11 @@ A controller works as soon as it is plugged in; its buttons are those of the Pla
 | Start | Esc |
 | Select | Tab, Backspace |
 
-Press **F1** and choose **Keys** to see or change them during play, or use **Controls → Edit keys…** in the launcher to open `keys.ini`. The function keys belong to the program: **F1** quick menu, **F2** picture look, **F5** quick save, **F8** quick load, **F9** problem report, **F11** fullscreen. On a controller, hold Select and press Start for the quick menu.
+Press **F1** and choose **Keys** to see or change them during play, or use **Controls → Edit keys…** in the launcher to open `keys.ini`. The function keys belong to the program: **F1** quick menu, **F2** picture look, **F5** quick save, **F8** quick load, **F9** problem report, **F11** or **Alt+Enter** fullscreen. On a controller, hold Select and press Start for the quick menu.
 
 ## Known limitations
 
-Testing covered setup from the disc on one Windows 11 PC with an Nvidia card, the standalone and RecompLauncher command paths, the title screen, menus and the opening stage at 4K and 120 frames per second. A complete playthrough, hands-on controller testing, AMD and Intel graphics cards and Windows 10 remain open. Pictures made between the game's own can show brief artefacts around fast-moving objects and at scene changes. A scene the setup's test run did not reach compiles its vector programs the first time it is shown, which can stutter once. Widescreen is experimental: the status bar, text and menus are stretched, and only the opening and the first stage were checked. The launcher is unsigned, so Windows SmartScreen may ask before opening it.
+Testing covered setup from the disc on one Windows 11 PC with an Nvidia card, the standalone and RecompLauncher command paths, the title screen, menus and the opening stage at 4K and 120 frames per second. A complete playthrough, hands-on controller testing, AMD and Intel graphics cards and Windows 10 remain open. Pictures made between the game's own can show brief artefacts around fast-moving objects and at scene changes. A scene the setup's test run did not reach compiles its vector programs the first time it is shown, which can stutter once. Widescreen was checked only in the opening and the first stage. The launcher's in-app update was tested only with a local test release. The launcher is unsigned, so Windows SmartScreen may ask before opening it.
 
 ## Building from source
 
@@ -125,6 +131,8 @@ python release/package.py --fetch-windows-tools
 ```
 
 The packager verifies the pinned compiler download and writes the launcher, the RecompLauncher ZIP and `SHA256SUMS` under `dist/`. The launcher embeds the translator's source from `src/` and the build scripts only.
+
+The packager also fetches the pinned WinSparkle 0.9.4 SDK and checks its SHA-256. A launcher built this way reads the project's update feed and accepts only releases signed with the project's key (`release/update-public-key.txt`); pass `--public-key ""` to build one that opens the Releases page instead. `python release/update_tools.py sign dist/<release folder>` signs a release with the maintainer's private key and writes the `appcast.xml` that is uploaded with it. The private key never leaves the maintainer's PC.
 
 The default launcher uses the project's own artwork. To build a launcher with your own artwork, install Pillow on the build machine and pass `--launcher-art <folder>` to the packager. Supply a square `icon.png` (256 px or larger), a 16:9 `backdrop.jpg`, and a transparent `title-logo.png`. The packager embeds them in the EXE.
 

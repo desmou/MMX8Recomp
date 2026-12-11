@@ -16,7 +16,16 @@ namespace stick_map {
 // on a full push) then never sees a full push on a diagonal. So the push is stretched from the circle to the square: the same
 // direction, and the longer of the two axes takes the length of the whole push. A push along one axis is not changed, and a push
 // that is already in a corner stays there.
-inline void to_bytes(int vx, int vy, std::uint8_t &x, std::uint8_t &y) {
+//
+// `dead` (0 to 0.5, the player's stick_deadzone) is the part of the push, measured round the middle, that counts as no push: for a stick
+// that drifts. Past it the push is spread over the whole range again, so a full push stays full.
+inline void to_bytes(int vx, int vy, std::uint8_t &x, std::uint8_t &y, double dead = 0.0) {
+    if (dead > 0.0) {
+        const double r = std::min(std::hypot(static_cast<double>(vx), static_cast<double>(vy)) / 32768.0, 1.0);
+        const double k = r <= dead ? 0.0 : std::min(1.0, (r - dead) / (1.0 - dead)) / r;
+        vx = static_cast<int>(std::lround(vx * k));
+        vy = static_cast<int>(std::lround(vy * k));
+    }
     const int m = std::max(std::abs(vx), std::abs(vy));
     const double scale = m ? std::min(std::hypot(static_cast<double>(vx), static_cast<double>(vy)), 32768.0) / m : 1.0;
     const auto byte = [scale](int v) {

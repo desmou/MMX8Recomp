@@ -22,10 +22,10 @@
     "label": "Download build tools and build the game from your disc",
     "keeps_copy": true,
     "done": [
-      "{data}/Installations/567b3023aaa8e6bc/SLUS-20960/ready",
-      "{data}/Installations/567b3023aaa8e6bc/SLUS-20960/build/native-mmx8/ps2run.exe",
-      "{data}/Installations/567b3023aaa8e6bc/SLUS-20960/build/native-mmx8/SDL2.dll",
-      "{data}/Installations/567b3023aaa8e6bc/SLUS-20960/games/mmx8/disc.iso"
+      "{data}/Installations/0d791be173248a51/SLUS-20960/ready",
+      "{data}/Installations/0d791be173248a51/SLUS-20960/build/native-mmx8/ps2run.exe",
+      "{data}/Installations/0d791be173248a51/SLUS-20960/build/native-mmx8/SDL2.dll",
+      "{data}/Installations/0d791be173248a51/SLUS-20960/games/mmx8/disc.iso"
     ]
   },
   "saves": ["{data}/Memory Cards/mmx8.ps2", "{data}/keys.ini"],
@@ -51,7 +51,7 @@
       "id": "aspect",
       "label": "Aspect ratio",
       "group": "Display",
-      "help": "Widescreen (experimental) shows more of each stage at the sides. The status bar, text and menus are stretched; films stay 4:3. F1 switches it during play.",
+      "help": "Widescreen shows more of each stage at the sides. The status bar, text and menus keep their shape in the middle; films and menu screens stay 4:3. F1 switches it during play.",
       "in": "args",
       "choices": [
         {"label": "In-game setting", "args": []},
@@ -90,6 +90,19 @@
       ]
     },
     {
+      "id": "vsync",
+      "label": "VSync",
+      "group": "Display",
+      "help": "Fast shows the newest picture at each refresh, with no tearing and no waiting. On makes every picture wait for the screen. Off shows each picture at once, and a tear line can show.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Fast", "args": ["--vsync=fast"]},
+        {"label": "On", "args": ["--vsync=on"]},
+        {"label": "Off", "args": ["--vsync=off"]}
+      ]
+    },
+    {
       "id": "look",
       "label": "Picture look",
       "group": "Picture",
@@ -116,6 +129,36 @@
         {"label": "Soft", "args": ["--sharp-2d=soft"]},
         {"label": "Sharp", "args": ["--sharp-2d=sharp"]},
         {"label": "Sharpest", "args": ["--sharp-2d=sharpest"]}
+      ]
+    },
+    {
+      "id": "fps_counter",
+      "label": "FPS counter",
+      "group": "Picture",
+      "help": "Shows the rate of the pictures on the screen and of the game's own frames in the top left corner, with a graph of frame times if chosen.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Off", "args": ["--fps-counter=off"]},
+        {"label": "Frame rates", "args": ["--fps-counter=on"]},
+        {"label": "Rates and frame times", "args": ["--fps-counter=graph"]}
+      ]
+    },
+    {
+      "id": "stick_deadzone",
+      "label": "Stick dead zone",
+      "group": "Controls",
+      "help": "How much of a controller stick's push counts as no push, for a stick that drifts.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "The game's own", "args": ["--stick-deadzone=0"]},
+        {"label": "5%", "args": ["--stick-deadzone=5"]},
+        {"label": "10%", "args": ["--stick-deadzone=10"]},
+        {"label": "15%", "args": ["--stick-deadzone=15"]},
+        {"label": "20%", "args": ["--stick-deadzone=20"]},
+        {"label": "25%", "args": ["--stick-deadzone=25"]},
+        {"label": "30%", "args": ["--stick-deadzone=30"]}
       ]
     }
   ],

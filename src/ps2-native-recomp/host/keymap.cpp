@@ -168,6 +168,21 @@ const char *sharp_2d_word(int sharp) {
     return kWords[sharp >= 0 && sharp <= 2 ? sharp : 1];
 }
 
+const char *fps_counter_word(int counter) {
+    static const char *const kWords[] = {"off", "on", "graph"};
+    return kWords[counter >= 0 && counter <= 2 ? counter : 0];
+}
+const char *vsync_word(int vsync) {
+    static const char *const kWords[] = {"fast", "on", "off"};
+    return kWords[vsync >= 0 && vsync <= 2 ? vsync : 0];
+}
+std::string with_stick_deadzone(const std::string &file_text, int percent) {
+    return with_line(file_text, "stickdeadzone", "stick_deadzone = " + std::to_string(percent));
+}
+std::string with_fps_counter(const std::string &file_text, int counter) {
+    return with_line(file_text, "showfps", std::string("show_fps = ") + fps_counter_word(counter));
+}
+std::string with_vsync(const std::string &file_text, int vsync) { return with_line(file_text, "vsync", std::string("vsync = ") + vsync_word(vsync)); }
 std::string with_widescreen(const std::string &file_text, bool on) { return with_line(file_text, "widescreen", std::string("widescreen = ") + (on ? "on" : "off")); }
 std::string with_sharp_2d(const std::string &file_text, int sharp) { return with_line(file_text, "sharp2d", std::string("sharp_2d = ") + sharp_2d_word(sharp)); }
 
@@ -301,6 +316,29 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             else bad("widescreen is on or off, ignored");
             continue;
         }
+        if (name == "stickdeadzone") {
+            char *tail = nullptr;
+            const long v = std::strtol(value.c_str(), &tail, 10);
+            if (value.empty() || (*tail && std::string(tail) != "%") || v < 0 || v > 50) bad("stick_deadzone is a number from 0 to 50 (percent), ignored");
+            else config.stick_deadzone = static_cast<int>(v);
+            continue;
+        }
+        if (name == "showfps") {
+            const std::string v = squash(value);
+            if (v == "off" || v == "no" || v == "0") config.fps_counter = 0;
+            else if (v == "on" || v == "yes" || v == "1") config.fps_counter = 1;
+            else if (v == "graph" || v == "2") config.fps_counter = 2;
+            else bad("show_fps is off, on or graph, ignored");
+            continue;
+        }
+        if (name == "vsync") {
+            const std::string v = squash(value);
+            if (v == "fast" || v == "mailbox" || v == "auto") config.vsync = 0;
+            else if (v == "on" || v == "yes" || v == "1" || v == "fifo") config.vsync = 1;
+            else if (v == "off" || v == "no" || v == "0" || v == "immediate") config.vsync = 2;
+            else bad("vsync is fast, on or off, ignored");
+            continue;
+        }
         if (name == "sharp2d") {
             const std::string v = squash(value);
             int found = -1;
@@ -397,6 +435,9 @@ std::string default_file_text() {
         "mouse_speed = 1\n"
         "mouse_invert = off\n"
         "mouse_deadzone = 0\n"
+        "\n# A controller's sticks: how much of a push (0 to 50 percent) counts as no push, for a stick that drifts. The rest of the\n"
+        "# push is spread over the whole range. The game has a small dead zone of its own after this one. The quick menu (F1) writes it here.\n"
+        "stick_deadzone = 0\n"
         "\n# How the picture is enlarged to the window (F2 in the game goes through these and writes the choice here):\n"
         "#   sharp_edges   sharp, and the jagged stairs along edges are smoothed (the default)\n"
         "#   sharp         a cubic enlargement plus light sharpening: text and the health bar keep their edges\n"
@@ -412,9 +453,18 @@ std::string default_file_text() {
         "# game's as well, for a screen that refreshes that fast (the game itself runs as before, and its picture comes about a hundredth of a\n"
         "# second later). The quick menu (F1) writes it here. The environment variable PS2_FPS, when it is set, wins over this line.\n"
         "# fps = off\n"
-        "\n# The picture shape: on fills a 16:9 screen (a game with a widescreen patch built in shows more at the sides; others are\n"
-        "# stretched), off is the console's 4:3. The quick menu (F1) switches it while you play and writes it here. --widescreen wins over off.\n"
+        "\n# The picture shape: on fills a 16:9 screen (a game with a widescreen patch built in shows more at the sides, and the 2D it\n"
+        "# draws over its 3D keeps its own shape in the middle; screens with no 3D and films stay 4:3), off is the console's 4:3. The\n"
+        "# quick menu (F1) switches it while you play and writes it here. --widescreen wins over off.\n"
         "# widescreen = off\n"
+        "\n# How pictures wait for the screen. fast: the newest picture at each refresh, with no tearing and no waiting (the default).\n"
+        "# on: every picture waits for a refresh (the steadiest motion, a little more delay). off: each picture at once (the least\n"
+        "# delay, and a tear line can show). The quick menu (F1) switches it while you play and writes it here.\n"
+        "# vsync = fast\n"
+        "\n# A counter in the top left corner: off, on (the rate of the pictures shown, amber, and of the game's own frames, green) or\n"
+        "# graph (the same, over a graph of the time between the last pictures: 0 to 50 ms, with faint lines at 60 and 30 a second).\n"
+        "# The quick menu (F1) switches it while you play and writes it here.\n"
+        "# show_fps = off\n"
         "\n# Text, icons and menus drawn at the console's own size, when the inner resolution is above 1: soft (plain bilinear, as\n"
         "# before), sharp (the default: each texel keeps its colour, its edges stay smooth) or sharpest. Used when the game starts;\n"
         "# the quick menu (F1) writes it here. PS2_SHARP_2D (0, 1, 2), when it is set, wins over this line.\n"
@@ -450,7 +500,7 @@ std::string card_text(const Config &c) {
     t += "\nF1: the quick menu (save, load, picture look, resolution, full screen, show or change keys, quit)";
     if (!c.inputs[Menu].empty()) t += "; also " + list(c, Menu);
     t += "\nOn a controller: hold Select, then press Start (or press the Guide button)\n";
-    t += "F5 quick save   F8 quick load   F9 something is wrong   F11 full screen\n";
+    t += "F5 quick save   F8 quick load   F9 something is wrong   F11 or Alt+Enter full screen\n";
     t += "F2 picture look, now: " + std::string(look_name(c.look < 0 ? kDefaultLook : c.look)) + " (sharp + smooth edges, sharp, crisp, crisp + smooth edges, soft, soft + smooth edges)\n";
     t += "On some laptops the F keys need the Fn key held down: Fn + F1 opens the quick menu. The buttons below work without Fn.\n";
     if (!c.inputs[Help].empty()) t += "This card at once: " + list(c, Help) + "\n";

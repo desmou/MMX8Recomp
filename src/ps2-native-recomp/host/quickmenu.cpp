@@ -107,12 +107,13 @@ constexpr const char *kFont[95] = {
     "..... ..... .#... #.#.# ...#. ..... ..... .....",  // ~
 };
 
-constexpr int kEntries = 13;
-constexpr Command kCommands[kEntries] = {Command::resume, Command::save,     Command::load,     Command::look,       Command::scale,
-                                         Command::fps,    Command::aspect,   Command::sharp_2d, Command::overscan,   Command::fullscreen,
-                                         Command::keys,   Command::change_keys, Command::quit};
+constexpr int kEntries = 16;
+constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,       Command::load,     Command::look,     Command::scale,
+                                         Command::fps,      Command::vsync,      Command::counter,  Command::aspect,   Command::sharp_2d,
+                                         Command::overscan, Command::fullscreen, Command::deadzone, Command::keys,     Command::change_keys,
+                                         Command::quit};
 // the program's key for the same thing, shown dim at the right end of the entry
-constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "", "", "F11", "", "", ""};
+constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "", "", "", "", "F11", "", "", "", ""};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
 constexpr int kKeysPageChars = 58;
 
@@ -154,6 +155,16 @@ std::string entry_text(int i, const Values &v, bool quit_armed) {
     }
     case Command::fps: return std::string("Frame rate:  < ") + (v.fps > 0 ? std::to_string(v.fps) + " (made between the game's)" : std::string("the game's own")) + " >";
     case Command::aspect: return std::string("Picture shape:  < ") + (v.widescreen ? "16:9 (widescreen)" : "4:3 (the console's)") + " >";
+    case Command::vsync: {
+        static const char *const kNames[] = {"fast (no tearing, no wait)", "on (waits for the screen)", "off (tearing allowed)"};
+        return std::string("VSync:  < ") + kNames[v.vsync >= 0 && v.vsync <= 2 ? v.vsync : 0] + " >";
+    }
+    case Command::counter: {
+        static const char *const kNames[] = {"off", "frame rates", "rates and frame times"};
+        return std::string("FPS counter:  < ") + kNames[v.counter >= 0 && v.counter <= 2 ? v.counter : 0] + " >";
+    }
+    case Command::deadzone:
+        return std::string("Stick dead zone:  < ") + (v.deadzone ? std::to_string(v.deadzone) + "%" : std::string("the game's own")) + " >";
     case Command::sharp_2d: {
         static const char *const kNames[] = {"soft", "sharp", "sharpest"};
         const auto name = [](int n) { return kNames[n >= 0 && n <= 2 ? n : 1]; };
@@ -249,7 +260,7 @@ Command Menu::side() const {
     if (page_ == Page::keys) return Command::none;
     const Command c = kCommands[selected_];
     return c == Command::look || c == Command::scale || c == Command::fps || c == Command::aspect || c == Command::sharp_2d || c == Command::overscan ||
-                   c == Command::fullscreen
+                   c == Command::fullscreen || c == Command::vsync || c == Command::counter || c == Command::deadzone
                ? c
                : Command::none;
 }

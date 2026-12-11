@@ -53,6 +53,12 @@
 #include <windows.h>
 #include <timeapi.h>
 #include <shellapi.h>
+// A laptop with two graphics chips: these ask the NVIDIA and AMD drivers to run the program on the faster one (the renderer also
+// asks the graphics library for its high-performance adapter).
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
 #else
 #include <cerrno>
 #include <unistd.h>

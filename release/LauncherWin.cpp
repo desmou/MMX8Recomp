@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include "LauncherView.h"
 #include "WindowsBundle.h"
+#include "WindowsUpdates.h"
 #include "channel.h"
 #include <algorithm>
 #include <cctype>
@@ -33,11 +34,14 @@ fs::path source, data, user, root, region, previous, log_path, previous_installa
 bool portable, standalone, managed;
 HWND main_window, status, action, log_button, rebuild, choose_disc, check_update;
 HWND window_mode, resolution, frame_rate, aspect_ratio, picture_look, sharp_2d, keys_button, saves_button, rebuild_game;
-HWND change_folder, alternate_disc;
+HWND vsync, fps_counter, dead_zone;
+HWND change_folder, alternate_disc, automatic_updates;
 HWND display_hint, game_hint, controls_hint;
 HMENU options;
 HANDLE child = nullptr, setup_job = nullptr;
 bool preparing = false;
+// Set while an approved launcher update installs, so nothing else starts.
+bool reserved = false;
 std::streamoff log_seen = 0;
 std::string log_rest, log_step, log_line;
 
@@ -94,6 +98,7 @@ void paths() {
     if (fs::is_regular_file(compiler)) SetEnvironmentVariableW(L"PS2_VU_CXX", compiler.c_str());
     SetEnvironmentVariableW(L"PS2_WINDOW_TITLE", L"Mega Man X8");
     if (env(L"MMX8_NO_AUDIO") == L"1") SetEnvironmentVariableW(L"SDL_AUDIODRIVER", L"dummy");
+    updates::set_location(portable, data, managed);
     root = fs::absolute(installations) / MMX8_RUNTIME_ID;
     region = root / serial;
     auto setup_log = (managed ? data / L"logs" : root) / L"setup.log";
@@ -226,10 +231,14 @@ void write_setting(const fs::path& path, const std::string& text) {
 // lines and leaves the rest, comments included, as it is.
 struct Settings {
     int scale = 1, fps = 0, look = 5, sharp = 1, wide = 0;  // wide: the picture shape, 1 for 16:9
+    int sync = 0, counter = 0, zone = 0;                      // VSync (fast, on, off), the FPS counter (off, on, graph), the stick dead zone (%)
     bool operator==(const Settings&) const = default;
 };
 const char* const look_words[] = {"crisp", "crisp_edges", "soft", "soft_edges", "sharp", "sharp_edges"};
 const char* const sharp_words[] = {"soft", "sharp", "sharpest"};
+const char* const sync_words[] = {"fast", "on", "off"};
+const char* const counter_words[] = {"off", "on", "graph"};
+const int zones[] = {0, 5, 10, 15, 20, 25, 30};
 
 fs::path keys_file() { return user / L"keys.ini"; }
 fs::path launcher_file() { return user / L"launcher.ini"; }
@@ -296,6 +305,13 @@ Settings parse_settings(const std::string& text) {
     for (int i = 0; i < 3; ++i) if (sharp == sharp_words[i] || sharp == std::to_string(i)) s.sharp = i;
     auto wide = line_value(text, "widescreen");
     if (wide == "on" || wide == "1" || wide == "yes" || wide == "169") s.wide = 1;
+    auto sync = line_value(text, "vsync"), counter = line_value(text, "showfps"), zone = line_value(text, "stickdeadzone");
+    for (int i = 0; i < 3; ++i) if (sync == sync_words[i]) s.sync = i;
+    if (sync == "1" || sync == "yes") s.sync = 1;
+    if (sync == "0" || sync == "no") s.sync = 2;
+    for (int i = 0; i < 3; ++i) if (counter == counter_words[i] || counter == std::to_string(i)) s.counter = i;
+    if (!zone.empty() && zone.back() == '%') zone.pop_back();
+    if (zone.size() && zone.size() <= 2 && std::all_of(zone.begin(), zone.end(), ::isdigit)) s.zone = std::min(std::stoi(zone), 50);
     return s;
 }
 std::string settings_text(std::string text, const Settings& was, const Settings& now) {
@@ -304,6 +320,9 @@ std::string settings_text(std::string text, const Settings& was, const Settings&
     if (now.look != was.look) text = with_line(text, "look", std::string("look = ") + look_words[now.look]);
     if (now.sharp != was.sharp) text = with_line(text, "sharp2d", std::string("sharp_2d = ") + sharp_words[now.sharp]);
     if (now.wide != was.wide) text = with_line(text, "widescreen", now.wide ? "widescreen = on" : "widescreen = off");
+    if (now.sync != was.sync) text = with_line(text, "vsync", std::string("vsync = ") + sync_words[now.sync]);
+    if (now.counter != was.counter) text = with_line(text, "showfps", std::string("show_fps = ") + counter_words[now.counter]);
+    if (now.zone != was.zone) text = with_line(text, "stickdeadzone", "stick_deadzone = " + std::to_string(now.zone));
     return text;
 }
 // A first start picks the resolution that fills this PC's screen, and made pictures only on a screen that refreshes
@@ -361,6 +380,7 @@ std::vector<std::wstring> game(bool verify, bool fullscreen = false) {
 }
 
 void start(const std::vector<std::wstring>& args, bool install, bool verify = false, const wchar_t* run_log = L"play.log") {
+    updates::cancel();
     auto logs = managed ? data / L"logs" : root;
     fs::create_directories(logs);
     log_path = logs / (install ? L"setup.log" : verify ? L"verify.log" : run_log);
@@ -467,6 +487,13 @@ int managed_play(const std::vector<std::wstring>& args) {
         } else if (arg.starts_with(L"--sharp-2d=")) {
             for (int n = 0; n < 3; ++n) if (word(arg, 11) == sharp_words[n]) { settings.sharp = n; known = true; }
         } else if (arg == L"--aspect=4:3" || arg == L"--aspect=16:9") { settings.wide = arg == L"--aspect=16:9"; known = true; }
+        else if (arg.starts_with(L"--vsync=")) {
+            for (int n = 0; n < 3; ++n) if (word(arg, 8) == sync_words[n]) { settings.sync = n; known = true; }
+        } else if (arg.starts_with(L"--fps-counter=")) {
+            for (int n = 0; n < 3; ++n) if (word(arg, 14) == counter_words[n]) { settings.counter = n; known = true; }
+        } else if (arg.starts_with(L"--stick-deadzone=")) {
+            for (int z : zones) if (word(arg, 17) == std::to_string(z)) { settings.zone = z; known = true; }
+        }
         if (!known) throw std::runtime_error("Unsupported Play option. Review your RecompLauncher launch options.");
     }
     if (settings != was) save_settings(settings);
@@ -511,9 +538,14 @@ void read_settings() {
     SendMessageW(picture_look, CB_SETCURSEL, index_of(picture_look, s.look), 0);
     SendMessageW(sharp_2d, CB_SETCURSEL, index_of(sharp_2d, s.sharp), 0);
     SendMessageW(aspect_ratio, CB_SETCURSEL, index_of(aspect_ratio, s.wide), 0);
+    SendMessageW(vsync, CB_SETCURSEL, index_of(vsync, s.sync), 0);
+    SendMessageW(fps_counter, CB_SETCURSEL, index_of(fps_counter, s.counter), 0);
+    if (index_of(dead_zone, s.zone) == -1) item(dead_zone, s.zone, (std::to_wstring(s.zone) + L"%").c_str());
+    SendMessageW(dead_zone, CB_SETCURSEL, index_of(dead_zone, s.zone), 0);
 }
 void store_settings() {
-    Settings s{selected(resolution), selected(frame_rate), selected(picture_look), selected(sharp_2d), selected(aspect_ratio)};
+    Settings s{selected(resolution), selected(frame_rate), selected(picture_look), selected(sharp_2d), selected(aspect_ratio),
+               selected(vsync), selected(fps_counter), selected(dead_zone)};
     save_settings(s);
 }
 
@@ -524,7 +556,7 @@ void refresh(const wchar_t* message = nullptr) {
         : installed ? L"Use Update Game to build this version from your installed disc image."
         : standalone ? L"Choose ISO… for a new installation, or use an existing Standard or Portable installation."
         : L"Click Choose ISO… to select the image of your Mega Man X8 (USA) disc (SLUS-20960).");
-    bool idle = !child;
+    bool idle = !child && !reserved;
     EnableWindow(action, current && idle);
     EnableWindow(choose_disc, idle && !current);
     EnableWindow(check_update, idle && !managed);
@@ -532,19 +564,23 @@ void refresh(const wchar_t* message = nullptr) {
     SetWindowTextW(rebuild, standalone ? L"Use existing installation…" : L"Update Game");
     EnableWindow(change_folder, idle && !managed);
     EnableWindow(alternate_disc, idle && !current);
+    EnableWindow(automatic_updates, idle && updates::configured());
+    SendMessageW(automatic_updates, BM_SETCHECK, updates::automatic() ? BST_CHECKED : BST_UNCHECKED, 0);
     EnableWindow(rebuild, idle && !managed);
     EnableWindow(rebuild_game, idle && current);
     EnableMenuItem(options, 104, MF_BYCOMMAND | (idle && !managed ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(options, 105, MF_BYCOMMAND | (updates::configured() ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(options, 106, MF_BYCOMMAND | (idle && !current ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(options, 107, MF_BYCOMMAND | (idle && !managed ? MF_ENABLED : MF_GRAYED));
-    for (auto control : {window_mode, resolution, frame_rate, aspect_ratio, picture_look, sharp_2d})
+    CheckMenuItem(options, 105, MF_BYCOMMAND | (updates::automatic() ? MF_CHECKED : MF_UNCHECKED));
+    for (auto control : {window_mode, resolution, frame_rate, aspect_ratio, picture_look, sharp_2d, vsync, fps_counter, dead_zone})
         EnableWindow(control, idle && !standalone);
     EnableWindow(log_button, !log_path.empty());
     EnableWindow(keys_button, idle && !standalone);
     EnableWindow(saves_button, !standalone);
     SetWindowTextW(display_hint, standalone ? L"Graphics settings unlock after disc setup."
-        : L"120 fps and above show pictures made between the game's own 60. Widescreen (experimental) shows more of each stage "
-          L"at the sides; the status bar, text and menus are stretched, and films stay 4:3.");
+        : L"120 fps and above show pictures made between the game's own 60. Widescreen shows more of each stage at the sides; "
+          L"the status bar, text and menus keep their shape in the middle, and films and menu screens stay 4:3.");
     SetWindowTextW(game_hint, standalone ? L"Game settings unlock after disc setup." : L"");
     SetWindowTextW(controls_hint, standalone ? L"Complete disc setup to edit your keys."
                                              : L"During play, press F1 and choose Keys to see or change them.");
@@ -638,6 +674,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             view::initialize(h);
             options = CreatePopupMenu();
             AppendMenuW(options, MF_STRING, 104, L"Check for Updates…");
+            AppendMenuW(options, MF_STRING, 105, L"Check Automatically");
             AppendMenuW(options, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(options, MF_STRING, 106, L"Set Up from Disc…");
             AppendMenuW(options, MF_STRING, 107, L"Choose Installation Folder…");
@@ -668,7 +705,11 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             aspect_ratio = view::field(Page::Display, L"Aspect ratio", 118, 312);
             item(aspect_ratio, 0, L"Original (4:3)");
             item(aspect_ratio, 1, L"Widescreen (16:9)");
-            display_hint = view::label(Page::Display, L"", 376, 372, 548, 80);
+            vsync = view::field(Page::Display, L"VSync", 119, 357);
+            item(vsync, 0, L"Fast (no tearing, no waiting)");
+            item(vsync, 1, L"On (waits for the screen)");
+            item(vsync, 2, L"Off (tearing allowed)");
+            display_hint = view::label(Page::Display, L"", 376, 405, 548, 80);
 
             picture_look = view::field(Page::Picture, L"Picture look", 112, 177);
             item(picture_look, 5, L"Sharp + smooth edges");
@@ -681,8 +722,12 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             item(sharp_2d, 0, L"Soft");
             item(sharp_2d, 1, L"Sharp");
             item(sharp_2d, 2, L"Sharpest");
+            fps_counter = view::field(Page::Picture, L"FPS counter", 120, 267);
+            item(fps_counter, 0, L"Off");
+            item(fps_counter, 1, L"Frame rates");
+            item(fps_counter, 2, L"Rates and frame times");
             view::label(Page::Picture, L"During play, F1 opens the quick menu with the same settings and F2 steps "
-                                       L"through the picture looks.", 376, 285, 548, 60);
+                                       L"through the picture looks.", 376, 330, 548, 60);
 
             view::label(Page::Game,
                         L"The game saves to a PlayStation 2 memory card file. F5 makes a quick save of the "
@@ -691,10 +736,14 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             saves_button = view::button(Page::Game, L"Open saves folder", 123, 375, 206, 222, 38);
             view::label(Page::Game,
                         L"During play:  F1 quick menu  ·  F2 picture look  ·  F5 quick save  ·  F8 quick load  ·  "
-                        L"F9 problem report  ·  F11 full screen",
+                        L"F9 problem report  ·  F11 or Alt+Enter full screen",
                         376, 268, 548, 62);
             game_hint = view::label(Page::Game, L"", 376, 421, 548, 35);
 
+            dead_zone = view::field(Page::Controls, L"Stick dead zone", 121, 177);
+            item(dead_zone, 0, L"The game's own");
+            for (int z : zones)
+                if (z) item(dead_zone, z, (std::to_wstring(z) + L"%").c_str());
             view::label(Page::Controls,
                         L"A controller works as soon as it is plugged in. The keys and mouse buttons for each "
                         L"button of the game's controller are lines in keys.ini.",
@@ -712,6 +761,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         L"Rebuild game compiles the vector programs recorded while you played into the game, "
                         L"which makes those scenes run faster.",
                         376, 330, 562, 60);
+            automatic_updates = view::checkbox(Page::Build, L"Check for launcher updates automatically", 105, 376, 404, 562);
             read_settings();
             view::layout();
             refresh();
@@ -801,12 +851,12 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 fs::create_directories(user / L"Memory Cards");
                 ShellExecuteW(h, L"open", user.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             }
-            if (LOWORD(wp) == 108 && !standalone && !child) {
+            if (LOWORD(wp) == 108 && !standalone && !child && !reserved) {
                 keys_text();
                 open_text(h, keys_file());
             }
-            if (LOWORD(wp) == 109 && !child && ready(region)) click(false, true, region);
-            if (LOWORD(wp) == 103 && !managed && !child) {
+            if (LOWORD(wp) == 109 && !child && !reserved && ready(region)) click(false, true, region);
+            if (LOWORD(wp) == 103 && !managed && !child && !reserved) {
                 if (standalone) {
                     auto installed = bundle::install(L"Existing");
                     if (!installed.empty()) {
@@ -815,13 +865,21 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     }
                 } else click(false, true);
             }
-            if (LOWORD(wp) == 104 && !managed && !child) {
-                if (reinterpret_cast<INT_PTR>(ShellExecuteW(h, L"open", MMX8_RELEASES_W, nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
-                    refresh(L"Open the project's Releases page on GitHub in a browser to check for updates.");
+            if (LOWORD(wp) == 104 && !managed && !child && !reserved) {
+                if (!updates::configured()) {
+                    if (reinterpret_cast<INT_PTR>(ShellExecuteW(h, L"open", MMX8_RELEASES_W, nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+                        refresh(L"Open the project's Releases page on GitHub in a browser to check for updates.");
+                }
+                else if (install_location()) updates::check(h, true);
+            }
+            if (LOWORD(wp) == 105 && updates::configured()) {
+                updates::set_automatic(!updates::automatic());
+                if (!updates::automatic()) updates::cancel();
+                refresh();
             }
             if (LOWORD(wp) == 106 || LOWORD(wp) == 151)
                 click(true);
-            if (LOWORD(wp) == 107 && !child && install_location({}, true, true)) {
+            if (LOWORD(wp) == 107 && !child && !reserved && install_location({}, true, true)) {
                 read_settings();
                 refresh();
             }
@@ -831,7 +889,8 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     if (!WritePrivateProfileStringW(L"Launcher", L"Fullscreen", selected(window_mode) ? L"1" : L"0", launcher_file().c_str()))
                         throw std::runtime_error("Windows could not save the setting to the game folder.");
                 }
-                if (LOWORD(wp) == 111 || LOWORD(wp) == 112 || LOWORD(wp) == 113 || LOWORD(wp) == 117 || LOWORD(wp) == 118) store_settings();
+                if (LOWORD(wp) == 111 || LOWORD(wp) == 112 || LOWORD(wp) == 113 || LOWORD(wp) == 117 || LOWORD(wp) == 118 ||
+                    (LOWORD(wp) >= 119 && LOWORD(wp) <= 121)) store_settings();
             }
             return 0;
         case WM_APP + 1:
@@ -839,11 +898,12 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (!pending_disc.empty()) click(true, false, pending_disc);
             else if (!managed && !standalone && !ready(region) && !previous.empty() && !fs::exists(root / L"setup.log"))
                 click(false, true);
+            if (IsWindow(h) && !child && !standalone) updates::check(h, false);
             return 0;
         case WM_COPYDATA: {
             auto packet = reinterpret_cast<const COPYDATASTRUCT*>(lp);
             if (packet->dwData != 1 || !packet->lpData || packet->cbData > 65536 || packet->cbData < sizeof(wchar_t) ||
-                packet->cbData % sizeof(wchar_t) || child) return FALSE;
+                packet->cbData % sizeof(wchar_t) || child || reserved) return FALSE;
             auto str = static_cast<const wchar_t*>(packet->lpData);
             std::wstring path(str, packet->cbData / sizeof(wchar_t));
             if (path.back() != L'\0') return FALSE;
@@ -856,7 +916,20 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_APP + 2:
             click(true, false, pending_disc);
             return 0;
+        case updates::reserve_install:
+            if (child || !updates::owns_check(static_cast<DWORD>(wp))) return FALSE;
+            reserved = true;
+            refresh(L"Installing the launcher update…");
+            SetTimer(h, 2, 500, nullptr);
+            return TRUE;
+        case updates::installer_started:
+            if (reserved && updates::owns_check(static_cast<DWORD>(wp))) DestroyWindow(h);
+            return 0;
         case WM_TIMER:
+            if (wp == 2) {
+                if (!updates::running()) { KillTimer(h, 2); reserved = false; refresh(); }
+                return 0;
+            }
             if (child && WaitForSingleObject(child, 0) == WAIT_OBJECT_0) {
                 DWORD code = finish();
                 KillTimer(h, 1);
@@ -865,6 +938,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 refresh(code ? L"The process stopped. Open Log for the error." :
                         preparing ? L"Setup complete. Select Play." : nullptr);
                 if (code && preparing) build_progress(true);
+                updates::check(h, false);
             } else if (child && preparing) build_progress();
             return 0;
         case WM_CLOSE:
@@ -875,6 +949,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (options)
                 DestroyMenu(options);
             view::destroy();
+            updates::cancel();
             if (setup_job) { CloseHandle(setup_job); setup_job = nullptr; }
             PostQuitMessage(0);
             return 0;
@@ -892,10 +967,28 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     LocalFree(raw);
     try {
         paths();
-        if (managed && !args.empty() && (args[0] == L"--install" || args[0] == L"/S")) {
+        if (managed && !args.empty() && (args[0] == L"--apply-update" || args[0] == L"--install" ||
+                args[0] == L"--check-release" || args[0] == L"/S")) {
             std::fprintf(stderr, "RecompLauncher manages this installation and its updates.\n");
             return 2;
         }
+        if (args.size() == 5 && args[0] == L"--apply-update" && (args[1] == L"Portable" || args[1] == L"Standard") &&
+            fs::path(args[2]).is_absolute()) {
+            // The portable launcher and the updater DLL may both be locked until these processes exit.
+            for (size_t i : {3, 4}) {
+                DWORD pid = std::stoul(args[i]);
+                HANDLE old = OpenProcess(SYNCHRONIZE, FALSE, pid);
+                if (!old && GetLastError() == ERROR_INVALID_PARAMETER) continue;
+                if (!old) throw std::runtime_error("Windows could not wait for the open launcher to exit.");
+                DWORD result = WaitForSingleObject(old, 30000);
+                CloseHandle(old);
+                if (result != WAIT_OBJECT_0) throw std::runtime_error("Close the running launcher and retry the update.");
+            }
+            bundle::open_launcher(bundle::install(args[1], args[2]));
+            return 0;
+        }
+        if (args.size() == 4 && args[0] == L"--check-release")
+            return updates::worker(reinterpret_cast<HWND>(std::stoull(args[1])), args[2] == L"manual", std::stoul(args[3]));
         if (args.size() == 3 && args[0] == L"--install" && (args[1] == L"Portable" || args[1] == L"Standard") &&
             fs::path(args[2]).is_absolute())
             return bundle::install(args[1], args[2]).empty() ? 1 : 0;
@@ -969,7 +1062,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         }
         return 0;
     } catch (const std::exception& e) {
-        if (args.empty() || (!managed && (args[0] == L"--setup-disc" || args[0] == L"/S")))
+        if (args.empty() || (!managed && (args[0] == L"--setup-disc" || args[0] == L"--apply-update" || args[0] == L"/S")))
             MessageBoxA(nullptr, e.what(), "Mega Man X8 Recomp", MB_ICONERROR);
         else std::fprintf(stderr, "%s\n", e.what());
         return 1;

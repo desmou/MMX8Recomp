@@ -44,6 +44,8 @@ struct Options {
     bool trace_threads = false;
     bool pal = true;
     std::atomic<bool> widescreen{false};  // 16:9; the quick menu can switch it while the game runs (generated.hpp, widescreen_on)
+    std::atomic<int> fps_counter{0};      // on the screen: 0 nothing, 1 the frame rates, 2 the rates and a graph of frame times (video.hpp)
+    std::atomic<int> vsync{0};            // 0 fast, 1 on, 2 off (video.hpp, set_vsync)
     unsigned language = 0;  // --language: the console's language the game reads (1 English ... 7 Portuguese); 0 leaves PS2_LANGUAGE in charge
     bool rate_forced = false;
     std::uint64_t max_frames = 0;

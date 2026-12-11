@@ -9,9 +9,9 @@ namespace {
 
 int g_failed = 0;
 
-void expect(const char *what, int vx, int vy, int bx, int by, int tol = 0) {
+void expect(const char *what, int vx, int vy, int bx, int by, int tol = 0, double dead = 0.0) {
     std::uint8_t x = 0, y = 0;
-    stick_map::to_bytes(vx, vy, x, y);
+    stick_map::to_bytes(vx, vy, x, y, dead);
     const bool ok = std::abs(x - bx) <= tol && std::abs(y - by) <= tol;
     std::printf("%s %-34s in %6d %6d -> %3u %3u (want %3d %3d)\n", ok ? "ok  " : "FAIL", what, vx, vy, x, y, bx, by);
     if (!ok) ++g_failed;
@@ -41,6 +41,13 @@ int main() {
     // the dead zone is the game's own: small pushes stay small, near the middle, and a drift on one axis does not move
     expect("small drift on one axis", 800, 0, 0x80 + 3, 128);
     expect("small diagonal push", 800, 800, 0x80 + 4, 0x80 + 4, 1);
+    // the player's dead zone (stick_deadzone): a drift inside it is no push, a full push stays full, the rest is spread out
+    expect("dead zone 20%: drift of 15% is no push", 4915, 0, 0x80, 0x80, 0, 0.2);
+    expect("dead zone 20%: diagonal drift is no push", 3000, -3000, 0x80, 0x80, 0, 0.2);
+    expect("dead zone 20%: full push stays full", 32767, 0, 255, 128, 0, 0.2);
+    expect("dead zone 20%: full diagonal stays in the corner", 23170, 23170, 255, 255, 0, 0.2);
+    expect("dead zone 20%: 60% push reads half", 19661, 0, 192, 128, 1, 0.2);
+    expect("dead zone 0: as before", 800, 0, 0x80 + 3, 128, 0, 0.0);
     // never shorter than before: each byte moves away from the middle by at least what the plain mapping gave
     int worse = 0;
     for (int vx = -32768; vx <= 32767; vx += 257)

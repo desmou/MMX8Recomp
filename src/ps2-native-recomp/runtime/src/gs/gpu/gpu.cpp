@@ -83,6 +83,8 @@ WGPUAdapter g_adapter = nullptr;
 WGPUSurface g_surface = nullptr;
 WGPUTextureFormat g_surface_format = WGPUTextureFormat_Undefined;
 WGPUPresentMode g_present_mode = WGPUPresentMode_Fifo;
+std::vector<WGPUPresentMode> g_offered_modes;  // what the window's surface offers (attach_surface)
+bool g_present_mode_forced = false;           // PS2_PRESENT_MODE chose it: the VSync setting does not change it
 std::uint32_t g_frame_latency = 0;  // pictures the swap chain may keep in flight; 0 = the library's default (2)
 std::uint32_t g_surface_width = 0, g_surface_height = 0;
 WGPURenderPipeline g_blit = nullptr;
@@ -3696,6 +3698,8 @@ void ensure_capacity() {
     if (changed || !g_group) rebuild_group();
 }
 
+void draw_counter(WGPURenderPassEncoder rp);  // the frame counter (below)
+
 // The picture onto the window's texture: the blit (blit.wgsl) and the overlay panel, one render pass. With `pipeline` (PS2_BLIT_CHECK)
 // that present pass instead of g_blit, and no overlay.
 void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPassTimestampWrites *timestamps, WGPURenderPipeline pipeline = nullptr) {
@@ -3725,6 +3729,7 @@ void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPass
         wgpuRenderPassEncoderSetBindGroup(rp, 0, g_overlay.group, 0, nullptr);
         wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
     }
+    if (!pipeline && ps2::g_options.fps_counter.load(std::memory_order_relaxed) && g_surface_width && g_surface_height) draw_counter(rp);
     wgpuRenderPassEncoderEnd(rp);
     wgpuRenderPassEncoderRelease(rp);
 }
@@ -6166,6 +6171,17 @@ void stats() {
                  static_cast<unsigned long long>(g_filter_shapes));
 }
 
+// The VSync setting (ps2/video.hpp) as a present mode the surface offers. Fast is Mailbox: the newest picture at the next refresh, with
+// no tearing and no waiting. On is Fifo: every picture waits for a refresh (each surface offers it). Off is Immediate: at once, tearing.
+// One the surface does not offer falls back: fast to off, off to fast, either to on.
+WGPUPresentMode vsync_mode(int vsync) {
+    const auto offered = [](WGPUPresentMode m) { return std::find(g_offered_modes.begin(), g_offered_modes.end(), m) != g_offered_modes.end(); };
+    if (vsync == 1) return WGPUPresentMode_Fifo;
+    const WGPUPresentMode first = vsync == 2 ? WGPUPresentMode_Immediate : WGPUPresentMode_Mailbox;
+    const WGPUPresentMode second = vsync == 2 ? WGPUPresentMode_Mailbox : WGPUPresentMode_Immediate;
+    return offered(first) ? first : offered(second) ? second : WGPUPresentMode_Fifo;
+}
+
 void configure_surface() {
     post::drain();  // no present of the old swap chain may be in flight
     ++g_picture_epoch;
@@ -6246,10 +6262,8 @@ bool attach_surface(const SurfaceTarget &target) {
             g_surface_format = caps.formats[i];
             break;
         }
-    g_present_mode = WGPUPresentMode_Fifo;
-    for (const WGPUPresentMode wanted : {WGPUPresentMode_Immediate, WGPUPresentMode_Mailbox})
-        for (std::size_t i = 0; i < caps.presentModeCount; ++i)
-            if (caps.presentModes[i] == wanted) g_present_mode = wanted;
+    g_offered_modes.assign(caps.presentModes, caps.presentModes + caps.presentModeCount);
+    g_present_mode = vsync_mode(ps2::g_options.vsync.load(std::memory_order_relaxed));
     // With the speed limit off (PS2_NO_LIMIT, a measuring run) on Direct3D 12, Mailbox makes the window thread wait for the screen's refresh
     // when our window is in front; Immediate does not. Normal play keeps Mailbox. PS2_PRESENT_MODE below still wins.
     if (g_dx12_compiler) {
@@ -6265,6 +6279,7 @@ bool attach_surface(const SurfaceTarget &target) {
         const WGPUPresentMode asked = want == "fifo" ? WGPUPresentMode_Fifo : want == "relaxed" ? WGPUPresentMode_FifoRelaxed : want == "mailbox" ? WGPUPresentMode_Mailbox : want == "immediate" ? WGPUPresentMode_Immediate : WGPUPresentMode_Undefined;
         bool offered = false;
         for (std::size_t i = 0; i < caps.presentModeCount; ++i) offered |= caps.presentModes[i] == asked;
+        g_present_mode_forced = offered;
         if (offered) g_present_mode = asked;
         else std::fprintf(stderr, "[gpu] PS2_PRESENT_MODE=%s is not fifo, relaxed, mailbox or immediate, or this surface does not offer it: ignored\n", want.c_str());
     }
@@ -6361,6 +6376,15 @@ bool attach_surface(const SurfaceTarget &target) {
     bd.entries = be;
     g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
     return g_blit != nullptr;
+}
+
+void set_vsync(int mode) {
+    if (!g_surface || g_present_mode_forced) return;
+    const WGPUPresentMode wanted = vsync_mode(mode);
+    if (wanted == g_present_mode) return;
+    g_present_mode = wanted;
+    configure_surface();
+    std::fprintf(stderr, "[gpu] presenting with %s (VSync %s)\n", present_mode_name(g_present_mode), mode == 1 ? "on" : mode == 2 ? "off" : "fast");
 }
 
 void resize_surface(std::uint32_t width, std::uint32_t height) {
@@ -6842,6 +6866,178 @@ bool make_overlay_pipeline() {
     g_overlay.rect = make_buffer(16, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
     if (!g_overlay.pipeline) std::fprintf(stderr, "[gpu] cannot make the overlay's pipeline: the quick menu is not shown\n");
     return g_overlay.pipeline != nullptr;
+}
+
+// The frame counter (g_options.fps_counter): in the window's top left corner, the rate of the pictures shown (amber) and of the game's
+// own frames (green), and with 2 a graph of the time between the last pictures in the same colours, 0 to 50 ms, with faint lines at
+// 60 and 30 a second. Drawn into every picture the screen gets, made ones too, so it counts what is seen. Its few pixels are made here,
+// at the panel's own size, and the shader enlarges them for the window (twice for 1080 lines, four times for 2160).
+namespace counter {
+constexpr std::uint32_t kGraph = 120, kWidth = kGraph + 8, kText = 22, kGraphHeight = 44;
+constexpr float kGraphMs = 50.0f;
+constexpr const char *kShader = R"(
+struct Rect { x: u32, y: u32, width: u32, height: u32, scale: u32, pad0: u32, pad1: u32, pad2: u32 };
+@group(0) @binding(0) var<storage, read> pixels: array<u32>;
+@group(0) @binding(1) var<uniform> rect: Rect;
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment
+fn fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let x = min(u32(max(at.x - f32(rect.x), 0.0)) / rect.scale, rect.width - 1u);
+    let y = min(u32(max(at.y - f32(rect.y), 0.0)) / rect.scale, rect.height - 1u);
+    return unpack4x8unorm(pixels[y * rect.width + x]);
+}
+)";
+// 5 x 7 letters, the top row first, the left column in bit 4
+struct Glyph { char c; std::uint8_t rows[7]; };
+constexpr Glyph kGlyphs[] = {
+    {'0', {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}}, {'1', {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}},
+    {'2', {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}}, {'3', {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E}},
+    {'4', {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}}, {'5', {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E}},
+    {'6', {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}}, {'7', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}},
+    {'8', {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}}, {'9', {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C}},
+    {'.', {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C}}, {'F', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}},
+    {'P', {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10}}, {'S', {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}},
+    {'G', {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F}}, {'A', {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}},
+    {'M', {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}}, {'E', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}},
+};
+constexpr std::uint32_t kBack = 0x99000000u, kAmber = 0xFF00B4FFu, kGreen = 0xFF60DC40u, kGuide = 0x40FFFFFFu;
+
+struct State {
+    WGPURenderPipeline pipeline = nullptr;
+    WGPUBindGroup group = nullptr;
+    WGPUBuffer pixels = nullptr, rect = nullptr;
+    std::vector<std::uint32_t> image;
+    char shown_text[16] = "", game_text[16] = "";
+    std::chrono::steady_clock::time_point text_at{};
+    bool failed = false;
+} g;
+
+void text(std::uint32_t x, std::uint32_t y, const char *t, std::uint32_t colour) {
+    for (; *t; ++t, x += 6)
+        for (const Glyph &gl : kGlyphs)
+            if (gl.c == *t)
+                for (std::uint32_t r = 0; r < 7; ++r)
+                    for (std::uint32_t c = 0; c < 5; ++c)
+                        if (gl.rows[r] & (0x10 >> c)) g.image[(y + r) * kWidth + x + c] = colour;
+}
+
+// one series of the graph: a line through the newest kGraph intervals, the newest at the right
+void series(bool shown, std::uint32_t top, std::uint32_t colour) {
+    float ms[kGraph];
+    const int n = ps2::frame_intervals(shown, ms, static_cast<int>(kGraph));
+    int prev = -1;
+    for (int i = 0; i < n; ++i) {
+        const std::uint32_t x = 4 + kGraph - static_cast<std::uint32_t>(n) + static_cast<std::uint32_t>(i);
+        const int y = static_cast<int>(top + kGraphHeight - 1) - static_cast<int>(std::clamp(ms[i], 0.0f, kGraphMs) / kGraphMs * (kGraphHeight - 1) + 0.5f);
+        const int from = prev < 0 ? y : std::min(prev, y), to = prev < 0 ? y : std::max(prev, y);
+        for (int k = from; k <= to; ++k) g.image[static_cast<std::uint32_t>(k) * kWidth + x] = colour;
+        prev = y;
+    }
+}
+
+bool make() {
+    if (g.failed) return false;
+    if (g.pipeline) return true;
+    g.failed = true;
+    if (!g_overlay.pipeline && !make_overlay_pipeline()) return false;  // the layout is the overlay's
+    WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
+    source.code = view(kShader);
+    WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+    md.nextInChain = &source.chain;
+    WGPUShaderModule module = wgpuDeviceCreateShaderModule(g_device, &md);
+    WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    pld.bindGroupLayoutCount = 1;
+    pld.bindGroupLayouts = &g_overlay.layout;
+    WGPUPipelineLayout pipeline_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
+    WGPUBlendState blend = WGPU_BLEND_STATE_INIT;
+    blend.color = {WGPUBlendOperation_Add, WGPUBlendFactor_SrcAlpha, WGPUBlendFactor_OneMinusSrcAlpha};
+    blend.alpha = {WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_OneMinusSrcAlpha};
+    WGPUColorTargetState color = WGPU_COLOR_TARGET_STATE_INIT;
+    color.format = g_surface_format;
+    color.blend = &blend;
+    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
+    fragment.module = module;
+    fragment.entryPoint = view("fs");
+    fragment.targetCount = 1;
+    fragment.targets = &color;
+    WGPURenderPipelineDescriptor rd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    rd.layout = pipeline_layout;
+    rd.vertex.module = module;
+    rd.vertex.entryPoint = view("vs");
+    rd.fragment = &fragment;
+    g.pipeline = wgpuDeviceCreateRenderPipeline(g_device, &rd);
+    wgpuShaderModuleRelease(module);
+    wgpuPipelineLayoutRelease(pipeline_layout);
+    if (!g.pipeline) {
+        std::fprintf(stderr, "[gpu] cannot make the frame counter's pipeline: it is not shown\n");
+        return false;
+    }
+    g.pixels = make_buffer(kWidth * (kText + kGraphHeight + 4) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+    g.rect = make_buffer(32, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    WGPUBindGroupEntry be[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
+    be[0].binding = 0;
+    be[0].buffer = g.pixels;
+    be[0].size = WGPU_WHOLE_SIZE;
+    be[1].binding = 1;
+    be[1].buffer = g.rect;
+    be[1].size = 32;
+    WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    bd.layout = g_overlay.layout;
+    bd.entryCount = 2;
+    bd.entries = be;
+    g.group = wgpuDeviceCreateBindGroup(g_device, &bd);
+    g.failed = !g.group;
+    return g.group != nullptr;
+}
+}  // namespace counter
+
+void draw_counter(WGPURenderPassEncoder rp) {
+    using namespace counter;
+    if (!make()) return;
+    const bool graph = ps2::g_options.fps_counter.load(std::memory_order_relaxed) == 2;
+    const std::uint32_t height = kText + (graph ? kGraphHeight + 4 : 0);
+    // the rates change four times a second, so they can be read
+    const auto now = std::chrono::steady_clock::now();
+    if (now - g.text_at > std::chrono::milliseconds(250) || !g.shown_text[0]) {
+        const auto rate = [](bool shown) {
+            float ms[256];
+            const int n = ps2::frame_intervals(shown, ms, 256);
+            double sum = 0;
+            int k = 0;
+            for (int i = n - 1; i >= 0 && sum < 1000.0; --i, ++k) sum += ms[i];
+            return sum > 0 ? k * 1000.0 / sum : 0.0;
+        };
+        std::snprintf(g.shown_text, sizeof g.shown_text, "%.1f FPS", std::min(rate(true), 9999.0));
+        std::snprintf(g.game_text, sizeof g.game_text, "GAME %.1f", std::min(rate(false), 9999.0));
+        g.text_at = now;
+    }
+    g.image.assign(kWidth * height, kBack);
+    text(4, 4, g.shown_text, kAmber);
+    text(4, 13, g.game_text, kGreen);
+    if (graph) {
+        const std::uint32_t top = kText + 2;
+        for (const float guide : {1000.0f / 60.0f, 1000.0f / 30.0f}) {
+            const std::uint32_t y = top + kGraphHeight - 1 - static_cast<std::uint32_t>(guide / kGraphMs * (kGraphHeight - 1) + 0.5f);
+            for (std::uint32_t x = 4; x < 4 + kGraph; ++x) g.image[y * kWidth + x] = kGuide;
+        }
+        series(true, top, kAmber);
+        series(false, top, kGreen);
+    }
+    const std::uint32_t scale = std::clamp((g_surface_height + 300) / 540, 1u, 6u);
+    const std::uint32_t margin = 8 * scale;
+    if (margin + kWidth * scale > g_surface_width || margin + height * scale > g_surface_height) return;
+    wgpuQueueWriteBuffer(g_queue, g.pixels, 0, g.image.data(), g.image.size() * 4);
+    const std::uint32_t rect[8] = {margin, margin, kWidth, height, scale, 0, 0, 0};
+    wgpuQueueWriteBuffer(g_queue, g.rect, 0, rect, sizeof rect);
+    wgpuRenderPassEncoderSetViewport(rp, static_cast<float>(margin), static_cast<float>(margin), static_cast<float>(kWidth * scale),
+                                     static_cast<float>(height * scale), 0.0f, 1.0f);
+    wgpuRenderPassEncoderSetPipeline(rp, g.pipeline);
+    wgpuRenderPassEncoderSetBindGroup(rp, 0, g.group, 0, nullptr);
+    wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
 }
 
 }  // namespace

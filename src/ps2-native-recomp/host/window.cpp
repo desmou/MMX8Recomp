@@ -252,7 +252,7 @@ bool attach_gpu() {
 // or the mouse already pushed (not 0x80) is left alone; the keyboard's own diagonal is shorter on purpose (push_stick).
 void stick(SDL_GameController *pad, SDL_GameControllerAxis ax, SDL_GameControllerAxis ay, std::uint8_t &x, std::uint8_t &y) {
     std::uint8_t px, py;
-    stick_map::to_bytes(SDL_GameControllerGetAxis(pad, ax), SDL_GameControllerGetAxis(pad, ay), px, py);
+    stick_map::to_bytes(SDL_GameControllerGetAxis(pad, ax), SDL_GameControllerGetAxis(pad, ay), px, py, g_keys.stick_deadzone / 100.0);
     if (x == 0x80) x = px;
     if (y == 0x80) y = py;
 }
@@ -705,6 +705,15 @@ void mouse_stick_value(std::uint8_t &x, std::uint8_t &y) {
     y = level(g_keys.mouse_invert & 2 ? -g_mouse_vy : g_mouse_vy);
 }
 
+// Alt+Enter switches full screen, as F11 does. Its Enter is not the game's (Enter is Cross): while Alt is held, and from Alt+Enter
+// until Enter is let go, Enter counts as up.
+std::atomic<bool> g_enter_taken{false};
+bool alt_enter(const SDL_KeyboardEvent &k) {
+    const bool yes = (k.keysym.scancode == SDL_SCANCODE_RETURN || k.keysym.scancode == SDL_SCANCODE_KP_ENTER) && (k.keysym.mod & KMOD_ALT);
+    if (yes) g_enter_taken = true;
+    return yes;
+}
+
 // the keyboard and the mouse as the first controller
 void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, std::uint8_t &rx, std::uint8_t &ry) {
     static const std::uint16_t kDpad[] = {kUp, kDown, kLeft, kRight};
@@ -713,7 +722,10 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
     const bool focus = !g_window || (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
     const Uint32 mouse = focus ? SDL_GetMouseState(nullptr, nullptr) : 0;
     const Uint32 now = SDL_GetTicks();
+    if (g_enter_taken && !keys[SDL_SCANCODE_RETURN] && !keys[SDL_SCANCODE_KP_ENTER]) g_enter_taken = false;
+    const bool enter_taken = g_enter_taken || keys[SDL_SCANCODE_LALT] || keys[SDL_SCANCODE_RALT];
     const auto down = [&](int input) {
+        if (enter_taken && (input == SDL_SCANCODE_RETURN || input == SDL_SCANCODE_KP_ENTER)) return false;
         switch (input) {
         case keymap::kMouseLeft: return (mouse & SDL_BUTTON_LMASK) != 0;
         case keymap::kMouseMiddle: return (mouse & SDL_BUTTON_MMASK) != 0;
@@ -916,6 +928,9 @@ void menu_paint(bool show_again = true) {
         v.scale_locked = false;
         v.fps = g_fps;
         v.widescreen = ps2::g_options.widescreen;
+        v.vsync = ps2::g_options.vsync;
+        v.counter = ps2::g_options.fps_counter;
+        v.deadzone = g_keys.stick_deadzone;
         v.sharp_now = g_sharp_now;
         v.sharp_next = g_sharp_next;
         v.sharp_locked = g_sharp_locked;
@@ -1137,6 +1152,35 @@ void menu_command(quickmenu::Command c, int step) {
         std::fprintf(stderr, "[menu] picture shape %s\n", wide ? "16:9" : "4:3");
         break;
     }
+    case Command::vsync: {
+        const int mode = (ps2::g_options.vsync + step + 3) % 3;
+        ps2::set_vsync(mode);
+        g_keys.vsync = mode;
+        rewrite_keys_file([mode](const std::string &t) { return keymap::with_vsync(t, mode); }, "VSync");
+        set_notice(std::string("VSync ") + keymap::vsync_word(mode));
+        std::fprintf(stderr, "[menu] VSync %s\n", keymap::vsync_word(mode));
+        break;
+    }
+    case Command::counter: {
+        const int counter = (ps2::g_options.fps_counter + step + 3) % 3;
+        ps2::g_options.fps_counter = counter;
+        g_keys.fps_counter = counter;
+        rewrite_keys_file([counter](const std::string &t) { return keymap::with_fps_counter(t, counter); }, "FPS counter");
+        std::fprintf(stderr, "[menu] FPS counter %s\n", keymap::fps_counter_word(counter));
+        break;
+    }
+    case Command::deadzone: {
+        static const int kZones[] = {0, 5, 10, 15, 20, 25, 30};
+        constexpr int kCount = sizeof kZones / sizeof kZones[0];
+        int at = 0;
+        for (int i = 0; i < kCount; ++i)
+            if (kZones[i] <= g_keys.stick_deadzone) at = i;
+        const int zone = kZones[(at + step + kCount) % kCount];
+        g_keys.stick_deadzone = zone;
+        rewrite_keys_file([zone](const std::string &t) { return keymap::with_stick_deadzone(t, zone); }, "stick dead zone");
+        std::fprintf(stderr, "[menu] stick dead zone %d%%\n", zone);
+        break;
+    }
     case Command::sharp_2d:
         if (g_sharp_locked) {
             set_notice("Text and menus are set by PS2_SHARP_2D; remove it to choose here");
@@ -1244,7 +1288,7 @@ bool menu_event(const SDL_Event &e) {
         case SDL_SCANCODE_LEFT: case SDL_SCANCODE_A: side(-1); break;
         case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_D: side(1); break;
         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE:
-            if (!e.key.repeat) menu_command(g_menu.choose(), 1);
+            if (!e.key.repeat) menu_command(alt_enter(e.key) ? Command::fullscreen : g_menu.choose(), 1);
             break;
         case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE:
             if (!e.key.repeat) back(k == SDL_SCANCODE_ESCAPE ? "Esc" : "Backspace");
@@ -1369,7 +1413,7 @@ void poll() {
             close_menu("the window was closed");  // a game that waits for the menu must go on to see the halt
         }
         if (menu_event(e)) continue;
-        if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
+        if (e.type == SDL_KEYDOWN && !e.key.repeat && (e.key.keysym.scancode == SDL_SCANCODE_F11 || alt_enter(e.key))) toggle_fullscreen();
         // F1 the quick menu (menu_event), F5 quick save, F8 quick load, F9 "something is wrong here" (the game's own buttons: keys.ini,
         // host/keymap.cpp); a help key of the player's own shows the key card at once
         if (e.type == SDL_KEYDOWN && !e.key.repeat) {
@@ -1970,6 +2014,11 @@ bool open_window(bool fullscreen) {
     // the picture shape: --widescreen, else the 'widescreen' line of keys.ini (the quick menu switches it while the game runs)
     if (!ps2::g_options.widescreen && g_keys.widescreen == 1) ps2::g_options.widescreen = true;
     if (ps2::g_options.widescreen) std::fprintf(stderr, "[video] picture shape 16:9\n");
+    // the 'vsync' and 'show_fps' lines (the quick menu switches both while the game runs)
+    ps2::g_options.vsync = g_keys.vsync;
+    ps2::g_options.fps_counter = g_keys.fps_counter;
+    if (g_keys.vsync) std::fprintf(stderr, "[video] VSync %s\n", keymap::vsync_word(g_keys.vsync));
+    if (g_keys.stick_deadzone) std::fprintf(stderr, "[pad] stick dead zone %d%%\n", g_keys.stick_deadzone);
     Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
 #ifdef __APPLE__
     if (!std::getenv("PS2_SDL_RENDERER")) flags |= SDL_WINDOW_METAL;

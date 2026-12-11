@@ -15,6 +15,7 @@
 #include "ps2/os.hpp"
 #include "ps2/state.hpp"
 #include "ps2/system.hpp"
+#include "ps2/video.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -39,6 +40,122 @@ bool traced(std::uint64_t frame);
 void offset_set(int ctx, std::uint64_t value);
 bool any();  // PS2_TRACE_DRAWS is set: kick() looks at this flag instead of calling into the trace code for every shape
 }
+
+// Widescreen that stretches nothing (ps2/video.hpp). The game draws a 4:3 picture; in widescreen its 3D is made wider by the game's
+// own widescreen patch (the toggles file) and the whole picture is shown 16:9. The 2D drawn over the 3D would come out a third too
+// wide, so it is drawn a quarter narrower, toward the middle: on the screen it then has its own shape, in the middle 4:3 of the
+// picture, as a widescreen PC game places its status bars. What counts as that 2D: no perspective, sent by the program itself (the
+// vector unit's shapes are the 3D's, projected; the game's 2D may still test depth, as its message window does), into the buffer
+// the 3D scene is drawn in (the one with the most shapes in perspective the frame before), and not
+//   - a copy of a picture (its texture starts where a buffer drawn into lately starts, or lies in the scene's buffer: the game's
+//     pictures and its blur and glow passes),
+//   - a shape from the left edge to the right one (a backdrop, a fade, a clear: those are to fill the screen).
+// A frame with no 3D at all (only 2D: the title, a menu screen) is shown 4:3 instead, with bars, as a film is: after kFlatFrames of
+// them in a row, so a dark moment between two scenes does not switch the shape back and forth. PS2_WIDE2D_LOG=1 prints the counts.
+namespace wide2d {
+constexpr int kFlatFrames = 8;
+constexpr std::uint32_t kMin3d = 8;  // primitives with perspective or a depth test that make a frame one of 3D
+bool g_watch = false;  // widescreen, no film: count this frame's primitives (the drawing thread's own copy of the state)
+bool g_on = false;     // ... and the picture is 16:9: make the 2D narrower
+std::uint32_t g_3d = 0, g_2d = 0, g_squeezed = 0, g_other = 0;
+int g_flat_run = 0;
+bool g_flat = false;
+std::uint32_t g_targets[4] = {~0u, ~0u, ~0u, ~0u};  // the last buffers drawn into (blocks), the newest first
+std::uint32_t g_target_blocks[4] = {};                // ... and their size: whole pages, as wide as the buffer, as tall as the scissor
+// the buffer the 3D scene is drawn in: this frame's count of shapes in perspective for each of a few buffers, and last frame's choice
+std::uint32_t g_scene = ~0u, g_scene_fbp[4] = {~0u, ~0u, ~0u, ~0u}, g_scene_count[4] = {};
+
+void frame_start() {
+    static const bool log = std::getenv("PS2_WIDE2D_LOG") != nullptr;
+    if (g_watch) {
+        if (g_3d >= kMin3d) {
+            g_flat_run = 0;
+            g_flat = false;
+        } else if (g_2d && ++g_flat_run >= kFlatFrames) {
+            g_flat = true;
+        }
+        if (log && (g_3d || g_2d)) [[unlikely]] {
+            static std::uint64_t n = 0;
+            if (n++ % 30 == 0)
+                std::fprintf(stderr, "[wide2d] f%llu 3D %u, 2D %u (narrowed %u), copies and backdrops %u: %s\n",
+                             static_cast<unsigned long long>(frame_count()), g_3d, g_2d, g_squeezed, g_other, g_flat ? "4:3 (no 3D)" : "16:9");
+        }
+    } else {
+        g_flat_run = 0;
+        g_flat = false;
+    }
+    int most = 0;
+    for (int i = 1; i < 4; ++i)
+        if (g_scene_count[i] > g_scene_count[most]) most = i;
+    if (g_scene_count[most] >= kMin3d) g_scene = g_scene_fbp[most];
+    for (int i = 0; i < 4; ++i) g_scene_fbp[i] = ~0u, g_scene_count[i] = 0;
+    ps2::set_flat_picture(g_flat);
+    g_watch = ps2::g_options.widescreen.load(std::memory_order_relaxed) && !ps2::film_playing();
+    g_on = g_watch && !g_flat;
+    g_3d = g_2d = g_squeezed = g_other = 0;
+}
+
+// Looks at one primitive; returns the vertices to draw it with: `out`, made narrower, or the queue's own.
+const Vertex *look(const State &s, std::uint32_t prim, int needed, Vertex *out) {
+    const std::uint64_t attr = (s.prmodecont & 1u) ? s.prim : ((s.prim & 7u) | (s.prmode & ~7ull));
+    const Context &c = s.ctx[(attr >> 9) & 1u];
+    const std::uint32_t fbp = static_cast<std::uint32_t>(c.frame & 0x1FFu) * 32u, fbw = static_cast<std::uint32_t>(c.frame >> 16) & 0x3Fu;
+    if (fbp != g_targets[0]) {
+        for (int i = 3; i > 0; --i) g_targets[i] = g_targets[i - 1], g_target_blocks[i] = g_target_blocks[i - 1];
+        g_targets[0] = fbp;
+        g_target_blocks[0] = std::max(fbw, 1u) * ((static_cast<std::uint32_t>(c.scissor >> 48) & 0x7FFu) / 32u + 1u) * 32u;
+    }
+    const bool textured = attr & 0x10u, uv = attr & 0x100u;
+    const bool depth = ((c.test >> 16) & 1u) && ((c.test >> 17) & 3u) != 1u;  // ZTE, and ZTST not ALWAYS
+    if (textured && !uv) {
+        for (int i = 0; i < 4; ++i)
+            if (g_scene_fbp[i] == fbp || g_scene_fbp[i] == ~0u) {
+                g_scene_fbp[i] = fbp;
+                ++g_scene_count[i];
+                break;
+            }
+    }
+    const bool vector_unit = trace::g_path == 1;
+    if ((textured && !uv) || (depth && vector_unit) || prim == 0) {
+        g_3d += prim != 0;
+        return s.queue;
+    }
+    ++g_2d;
+    const std::uint32_t width = fbw * 64u;
+    const std::uint32_t tbp = static_cast<std::uint32_t>(c.tex0 & 0x3FFFu);
+    const char *why = width < 512u ? "small buffer" : fbp != g_scene ? "not the scene's buffer" : vector_unit ? "vector unit" : nullptr;
+    for (int i = 0; i < 4 && textured && !why; ++i)
+        if (g_targets[i] != ~0u && (tbp == g_targets[i] || (g_targets[i] == g_scene && tbp > g_targets[i] && tbp < g_targets[i] + g_target_blocks[i])))
+            why = "a copy";
+    bool copy = why != nullptr;
+    const std::int32_t ofx = static_cast<std::int32_t>(c.xyoffset & 0xFFFFu);
+    std::int32_t lo = INT32_MAX, hi = INT32_MIN;
+    for (int i = 0; i < needed; ++i) {
+        lo = std::min(lo, static_cast<std::int32_t>(s.queue[i].x) - ofx);
+        hi = std::max(hi, static_cast<std::int32_t>(s.queue[i].x) - ofx);
+    }
+    const std::int32_t w16 = static_cast<std::int32_t>(width) * 16;
+    if (!copy && lo <= 2 * 16 && hi >= w16 - 2 * 16) why = "edge to edge";
+    // PS2_WIDE2D_FRAME=<n>: every 2D shape of frames n and n+1, and what became of it
+    static const std::uint64_t log_frame = std::strtoull(ps2::os::env("PS2_WIDE2D_FRAME").c_str(), nullptr, 10);
+    if (log_frame && frame_count() >= log_frame && frame_count() < log_frame + 2) [[unlikely]]
+        std::fprintf(stderr, "[wide2d] f%llu %s: prim %u x %d-%d fbp %X fbw %u tbp %X attr %llX path %d scene %X\n", static_cast<unsigned long long>(frame_count()),
+                     why ? why : g_on ? "narrowed" : "left (4:3 picture)", prim, lo / 16, hi / 16, fbp, fbw, tbp, static_cast<unsigned long long>(attr), trace::g_path, g_scene);
+    if (why) {
+        ++g_other;
+        return s.queue;
+    }
+    if (!g_on) return s.queue;
+    ++g_squeezed;
+    const std::int32_t middle = ofx + w16 / 2;
+    for (int i = 0; i < needed; ++i) {
+        out[i] = s.queue[i];
+        out[i].x = static_cast<std::uint32_t>(middle + (static_cast<std::int32_t>(s.queue[i].x) - middle) * 3 / 4);
+    }
+    return out;
+}
+}  // namespace wide2d
+
 
 State g_state;
 std::uint32_t g_setup_generation = 0;
@@ -725,6 +842,7 @@ void offset_set(int ctx, std::uint64_t value) {
 }
 
 void frame_start(std::uint64_t frame) {
+    wide2d::frame_start();
     if (spec()) flush();
     g_frame = frame;
     g_number = 0;
@@ -862,9 +980,11 @@ void transfer(const State &s, std::uint64_t dir) {
     if (draw) {
         fg::add_prim(prim, needed);
         if (!trace::any() || trace::draw(s, needed)) {
-            if (cpu_raster()) raster::draw(s, s.queue, needed);
+            Vertex narrower[3];
+            const Vertex *q = wide2d::g_watch ? wide2d::look(s, prim, needed, narrower) : s.queue;
+            if (cpu_raster()) raster::draw(s, q, needed);
 #ifdef PS2_GPU
-            if (gpu_on()) gpu::draw(s, s.queue, needed);
+            if (gpu_on()) gpu::draw(s, q, needed);
 #endif
         }
         ++g_primitives;
@@ -1891,6 +2011,14 @@ void resize_window(std::uint32_t width, std::uint32_t height) {
     gpu::resize_surface(width, height);
 #else
     (void)width, (void)height;
+#endif
+}
+
+void set_vsync(int mode) {
+#ifdef PS2_GPU
+    gpu::set_vsync(mode);
+#else
+    (void)mode;
 #endif
 }
 

@@ -16,6 +16,7 @@ import tempfile
 import urllib.request
 import zipfile
 import launcher_icon
+import update_tools
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = "release/public-files.sha256"
@@ -28,7 +29,8 @@ VENDORED = "src/" + TRANSLATOR
 MODES = {"100644": 0o644, "100755": 0o755}
 
 # The launcher's own sources, the setup worker and its data.
-LAUNCHER = ("LauncherWin.cpp", "LauncherView.cpp", "LauncherView.h", "WindowsBundle.cpp", "WindowsBundle.h")
+LAUNCHER = ("LauncherWin.cpp", "LauncherView.cpp", "LauncherView.h", "WindowsBundle.cpp", "WindowsBundle.h",
+            "WindowsUpdates.cpp", "WindowsUpdates.h")
 SCRIPTS = ("scripts/prepare_windows.ps1", "scripts/build_game.sh", "scripts/mmx8-entries.txt", "scripts/mmx8-widescreen.txt",
            "scripts/keys.ini")
 # What the build on the player's PC needs from ps2-native-recomp: its build files, the translator, the runtime, the
@@ -358,7 +360,7 @@ def support_payload(source, version, icon):
     return payload, runtime_revision(runtime)
 
 
-def windows_launcher(source, work, compiler, build, version, artwork=None):
+def windows_launcher(source, work, compiler, build, version, feed, key, cache, artwork=None):
     cc = compiler or shutil.which("x86_64-w64-mingw32-clang++")
     if not cc:
         raise ValueError("Supply --windows-cxx with the x64 LLVM-MinGW compiler, or use --fetch-windows-tools")
@@ -367,15 +369,21 @@ def windows_launcher(source, work, compiler, build, version, artwork=None):
         (work / name).write_bytes(source["release/" + name])
     (icon_file, icon_images), images = artwork if artwork is not None else launcher_art(None)
     payload, revision = support_payload(source, version, icon_file)
+    # The updater: WinSparkle.dll beside the launcher, its notices with the others, and its header and import library
+    # in the work folder for the compiler.
+    payload.update(update_tools.windows_files(cache, work))
     support = work / "support.zip"
     write_archive(support, APP, payload)
     support_hash = sha(support.read_bytes())
     location = source["release/install_windows.ps1"]
     (work / "location.ps1").write_bytes(location)
+    channel = json.dumps(dict(build=build, version=version, feed=feed, public_key=key), sort_keys=True).encode("ascii")
+    (work / "update.json").write_bytes(channel)
     (work / "launcher.ico").write_bytes(icon_file)
     for name, data in images.values():
         (work / name).write_bytes(data)
-    (work / "bundle.rc").write_text('1 ICON "launcher.ico"\n201 RCDATA "support.zip"\n202 RCDATA "location.ps1"\n' +
+    (work / "bundle.rc").write_text('1 ICON "launcher.ico"\n201 RCDATA "support.zip"\n202 RCDATA "location.ps1"\n'
+                                    '203 RCDATA "update.json"\n' +
                                     ''.join(f'{rid} RCDATA "{name}"\n' for rid, (name, _) in images.items()),
                                     encoding="ascii")
     cc = Path(cc)
@@ -384,20 +392,22 @@ def windows_launcher(source, work, compiler, build, version, artwork=None):
         raise ValueError("Use the LLVM-MinGW clang++ compiler with its matching windres resource compiler")
     subprocess.run([windres, "-i", "bundle.rc", "-o", "bundle.o"], cwd=work, check=True)
     (work / "channel.h").write_text(
+        f'#define MMX8_FEED {json.dumps(feed)}\n#define MMX8_KEY {json.dumps(key)}\n'
         f'#define MMX8_SUPPORT_SHA L"{support_hash}"\n'
         f'#define MMX8_VERSION_W L"{version}"\n#define MMX8_BUILD_NUMBER {build}\n#define MMX8_BUILD_W L"{build}"\n'
         f'#define MMX8_RELEASES_W L"https://github.com/{REPOSITORY}/releases"\n',
         encoding="ascii")
     subprocess.run([cc, "-std=c++20", "-Os", "-static", "-s", "-municode", "-mwindows",
                     "-Wl,--no-insert-timestamp", "-Wl,--build-id=none", f'-DMMX8_RUNTIME_ID=L"{revision[:16]}"',
-                    "-I.", "LauncherWin.cpp", "LauncherView.cpp", "WindowsBundle.cpp", "bundle.o", "-o", filename,
+                    "-I.", "LauncherWin.cpp", "LauncherView.cpp", "WindowsBundle.cpp", "WindowsUpdates.cpp", "bundle.o",
+                    "-Wl,--delayload=WinSparkle.dll", "WinSparkle.lib", "-ldelayimp", "-o", filename,
                     "-lcomdlg32", "-lshell32", "-lgdi32", "-lgdiplus", "-lcomctl32", "-ldwmapi", "-luxtheme",
                     "-luser32", "-ladvapi32", "-lole32", "-lshlwapi"],
                    cwd=work, check=True)
     binary = (work / filename).read_bytes()
     if sorted(windows_resources(binary, 3).values()) != sorted(icon_images.values()):
         raise ValueError("Linked Windows icon differs from the supplied artwork")
-    if windows_resources(binary) != {201: support.read_bytes(), 202: location,
+    if windows_resources(binary) != {201: support.read_bytes(), 202: location, 203: channel,
                                      **{rid: data for rid, (_, data) in images.items()}}:
         raise ValueError("Linked Windows resources differ from the packaged inputs")
     return binary
@@ -428,6 +438,10 @@ def main():
                         help="obtain the pinned Windows-hosted LLVM-MinGW before packaging")
     parser.add_argument("--tool-cache", type=Path,
                         default=Path(os.environ.get("MMX8_PACKAGE_TOOLS", Path.home() / ".cache/mega-man-x8-recomp/package-tools")))
+    parser.add_argument("--update-tools", type=Path, default=update_tools.cache_dir(),
+                        help="where the pinned WinSparkle SDK is kept (fetched on first use)")
+    parser.add_argument("--feed-url", help="testing: the update feed the launcher reads, in place of the project's")
+    parser.add_argument("--public-key", help="testing: the base64 Ed25519 key for --feed-url's updates")
     parser.add_argument("--launcher-art", type=Path,
                         help="embed icon.png, backdrop.jpg and title-logo.png from this directory")
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
@@ -450,7 +464,8 @@ def main():
         return
     source = approved_source(ROOT)
     if (Path(__file__).read_bytes().replace(b"\r\n", b"\n") != source["release/package.py"] or
-            Path(launcher_icon.__file__).read_bytes().replace(b"\r\n", b"\n") != source["release/launcher_icon.py"]):
+            Path(launcher_icon.__file__).read_bytes().replace(b"\r\n", b"\n") != source["release/launcher_icon.py"] or
+            Path(update_tools.__file__).read_bytes().replace(b"\r\n", b"\n") != source["release/update_tools.py"]):
         raise ValueError("Run the committed and reviewed packaging script")
     version = sha(source[MANIFEST])[:16]
     build, display = release_version(source)
@@ -461,6 +476,12 @@ def main():
     if artwork:
         (ico, _), images = artwork
         version += "-art-" + sha(ico + b"".join(data for _, data in images.values()))[:12]
+    official = update_tools.official_key(source["release/update-public-key.txt"].decode("ascii"))
+    key = args.public_key if args.public_key is not None else official
+    feed = update_tools.channel(args.feed_url, key)
+    if (feed, key) != (update_tools.OFFICIAL_FEED, official):
+        # A launcher for a test feed never takes the name of a release.
+        version += "-feed-" + sha(f"{feed}\n{key}".encode())[:12]
     if args.check:
         print(f"Verified {len(source)} public source files ({version})")
         return
@@ -479,7 +500,8 @@ def main():
         result.mkdir()
         # LLVM-MinGW selects the target from the invoked name.
         compiler = args.windows_cxx.absolute() if args.windows_cxx else None
-        binary = windows_launcher(source, work, compiler, build, display, artwork)
+        update_tools.sdk(args.update_tools, update_tools.WIN_SDK, download=True)
+        binary = windows_launcher(source, work, compiler, build, display, feed, key, args.update_tools, artwork)
         (result / WINDOWS_EXE).write_bytes(binary)
         catalog_zip = f"Mega-Man-X8-Recomp-v{display}-Windows-x64.zip"
         write_archive(result / catalog_zip, "", {WINDOWS_EXE: binary, "recomplauncher.json": source["recomplauncher.json"]})

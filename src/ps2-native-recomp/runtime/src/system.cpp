@@ -132,6 +132,40 @@ std::atomic<std::uint32_t> g_video_options{0};
 std::atomic<std::uint32_t> g_video_scale{1};
 std::atomic<std::uint64_t> g_pictures_shown{0};
 std::atomic<bool> g_film_playing{false};
+std::atomic<bool> g_flat_picture{false};
+
+// When the last pictures were shown, or the last frames of the game ran: one thread adds, the counter on the screen reads (a reading
+// that meets an entry being written shows one odd bar for one picture).
+struct TimeRing {
+    static constexpr std::uint32_t kSize = 256;
+    std::atomic<double> at[kSize] = {};
+    std::atomic<std::uint32_t> count{0};
+    static double now() {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    void add() {
+        const std::uint32_t n = count.load(std::memory_order_relaxed);
+        at[n % kSize].store(now(), std::memory_order_relaxed);
+        count.store(n + 1, std::memory_order_release);
+    }
+    int intervals(float *ms, int max) const {
+        const std::uint32_t n = count.load(std::memory_order_acquire);
+        const int have = static_cast<int>(std::min<std::uint32_t>({n ? n - 1 : 0, kSize - 2, static_cast<std::uint32_t>(max)}));
+        for (int i = 0; i < have; ++i) {
+            const std::uint32_t k = n - have + i;  // the interval that ends with entry k
+            ms[i] = static_cast<float>(at[k % kSize].load(std::memory_order_relaxed) - at[(k - 1) % kSize].load(std::memory_order_relaxed));
+        }
+        return have;
+    }
+    double rate() const {
+        const std::uint32_t n = count.load(std::memory_order_acquire);
+        const double t = now();
+        int within = 0;
+        for (std::uint32_t i = 0; i < std::min(n, kSize - 1) && t - at[(n - 1 - i) % kSize].load(std::memory_order_relaxed) < 1000.0; ++i) ++within;
+        return within;
+    }
+};
+TimeRing g_shown_times, g_frame_times;
 
 std::uint64_t next_event_time() {
     std::uint64_t t = UINT64_MAX;
@@ -341,6 +375,7 @@ void path1_vblank_hand_on();
 
 void vblank() {
     ++g_frames;
+    g_frame_times.add();
     crash::test_poll(crash::Thread::Game);
     // Offline EE cache preparation: capture only explicitly requested frames.
     // Disabled for normal runs; the filenames retain the frame and address so
@@ -556,9 +591,22 @@ std::uint32_t video_fps() { return static_cast<std::uint32_t>(gs::fg::target());
 std::uint32_t video_scale() { return g_video_scale.load(std::memory_order_relaxed); }
 bool widescreen_on() { return g_options.widescreen.load(std::memory_order_relaxed); }
 void set_film_playing(bool on) { g_film_playing.store(on, std::memory_order_relaxed); }
-bool picture_wide() { return widescreen_on() && !g_film_playing.load(std::memory_order_relaxed); }
+bool film_playing() { return g_film_playing.load(std::memory_order_relaxed); }
+void set_flat_picture(bool on) { g_flat_picture.store(on, std::memory_order_relaxed); }
+bool picture_wide() {
+    return widescreen_on() && !g_film_playing.load(std::memory_order_relaxed) && !g_flat_picture.load(std::memory_order_relaxed);
+}
 float picture_aspect() { return picture_wide() ? 16.0f / 9.0f : 4.0f / 3.0f; }
-void count_picture_shown() { g_pictures_shown.fetch_add(1, std::memory_order_relaxed); }
+void count_picture_shown() {
+    g_pictures_shown.fetch_add(1, std::memory_order_relaxed);
+    g_shown_times.add();
+}
+int frame_intervals(bool shown, float *ms, int max) { return (shown ? g_shown_times : g_frame_times).intervals(ms, max); }
+double rate_now(bool shown) { return (shown ? g_shown_times : g_frame_times).rate(); }
+void set_vsync(int mode) {
+    g_options.vsync.store(mode, std::memory_order_relaxed);
+    gs::set_vsync(mode);
+}
 std::uint64_t pictures_shown() { return g_pictures_shown.load(std::memory_order_relaxed); }
 
 namespace {
