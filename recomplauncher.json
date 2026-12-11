@@ -1,0 +1,115 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Mega Man X8 Recomp",
+  "repo": "desmou/MMX8Recomp",
+  "system": {"windows": {"version": "10", "graphics": {"d3d12": "12"}}},
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Mega Man X8 (USA) PlayStation 2 disc (SLUS-20960): .iso",
+      "help": "An ISO image made from your own disc. Convert a CHD or CSO copy to ISO first.",
+      "formats": [{"type": "file", "extensions": ["iso"]}],
+      "check": {"ids": ["SLUS-20960"], "iso9660": "SLUS_209.60"},
+      "dumps": [{"name": "USA", "size": 2447998976, "crc32": "d2191196"}]
+    }
+  ],
+  "start": {"program": ["Mega-Man-X8-Recomp-Windows-x64.exe"], "args": ["--play"]},
+  "prepare": {
+    "program": ["Mega-Man-X8-Recomp-Windows-x64.exe"],
+    "args": ["--prepare-content", "--game={input:game}"],
+    "label": "Download build tools and build the game from your disc",
+    "keeps_copy": true,
+    "done": [
+      "{data}/Installations/359c05ec701664c2/SLUS-20960/ready",
+      "{data}/Installations/359c05ec701664c2/SLUS-20960/build/native-mmx8/ps2run.exe",
+      "{data}/Installations/359c05ec701664c2/SLUS-20960/build/native-mmx8/SDL2.dll",
+      "{data}/Installations/359c05ec701664c2/SLUS-20960/games/mmx8/disc.iso"
+    ]
+  },
+  "saves": ["{data}/Memory Cards/mmx8.ps2", "{data}/keys.ini"],
+  "folders": {
+    "game": [{"path": "{data}/Installations"}],
+    "saves": [{"path": "{data}/Memory Cards"}],
+    "logs": [{"path": "{data}/logs"}]
+  },
+  "settings": [
+    {
+      "id": "window",
+      "label": "Window mode",
+      "group": "Display",
+      "help": "Automatic opens fullscreen in Big Picture and windowed on desktop. F11 switches during play.",
+      "in": "args",
+      "choices": [
+        {"label": "Automatic", "args": []},
+        {"label": "Windowed", "args": ["--windowed"]},
+        {"label": "Fullscreen", "args": ["--fullscreen"]}
+      ]
+    },
+    {
+      "id": "scale",
+      "label": "Resolution",
+      "group": "Display",
+      "help": "How many times the console's own resolution the game is drawn at. 5× fills a 4K screen.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "1× (original)", "args": ["--scale=1"]},
+        {"label": "2× (720p)", "args": ["--scale=2"]},
+        {"label": "3× (1080p)", "args": ["--scale=3"]},
+        {"label": "4× (1440p)", "args": ["--scale=4"]},
+        {"label": "5× (4K)", "args": ["--scale=5"]},
+        {"label": "6×", "args": ["--scale=6"]}
+      ]
+    },
+    {
+      "id": "fps",
+      "label": "Frame rate",
+      "group": "Display",
+      "help": "120 fps and above show pictures made between the game's own 60. The game runs at its original speed.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Original (60 fps)", "args": ["--fps=off"]},
+        {"label": "120 fps", "args": ["--fps=120"]},
+        {"label": "180 fps", "args": ["--fps=180"]},
+        {"label": "240 fps", "args": ["--fps=240"]}
+      ]
+    },
+    {
+      "id": "look",
+      "label": "Picture look",
+      "group": "Picture",
+      "help": "How the picture is enlarged to the window. F2 steps through the looks during play.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Sharp + smooth edges", "args": ["--look=sharp_edges"]},
+        {"label": "Sharp", "args": ["--look=sharp"]},
+        {"label": "Crisp", "args": ["--look=crisp"]},
+        {"label": "Crisp + smooth edges", "args": ["--look=crisp_edges"]},
+        {"label": "Soft", "args": ["--look=soft"]},
+        {"label": "Soft + smooth edges", "args": ["--look=soft_edges"]}
+      ]
+    },
+    {
+      "id": "sharp_2d",
+      "label": "Text and menus",
+      "group": "Picture",
+      "help": "How text, icons and menus are drawn when the resolution is above 1×.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Soft", "args": ["--sharp-2d=soft"]},
+        {"label": "Sharp", "args": ["--sharp-2d=sharp"]},
+        {"label": "Sharpest", "args": ["--sharp-2d=sharpest"]}
+      ]
+    }
+  ],
+  "actions": [
+    {"id": "logs", "label": "Open logs", "open": "logs"},
+    {"id": "saves", "label": "Open memory card folder", "open": "saves"}
+  ],
+  "looks": {"allowed": false, "reason": "The game is built from your disc and runs in a separate executable."}
+}

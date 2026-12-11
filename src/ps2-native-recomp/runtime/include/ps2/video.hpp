@@ -1,0 +1,20 @@
+#pragma once
+#include <cstdint>
+
+namespace ps2 {
+// Display-only options, independent of emulated GS state and save states.
+// bit 0: edge antialiasing.
+// bit 2: sharp enlargement (cubic plus light contrast-adaptive sharpening), the other two bits are not used with it.
+// bit 1: soft enlargement (a smooth blend everywhere) instead of the sharp one (hard pixels, only their borders blend).
+void set_video_options(std::uint32_t options);
+std::uint32_t video_options();
+// The largest inner resolution: 6 times the console's (640 x 448 becomes 3840 x 2688, enough for a 4K screen in 4:3 and 16:9).
+inline constexpr std::uint32_t kMaxVideoScale = 6;
+void set_video_scale(std::uint32_t scale);
+std::uint32_t video_scale();
+// The rate to show, in pictures a second. 0 (or anything up to the game's own 60) shows the game's pictures as they come; 120, 180 and 240
+// show pictures made between them as well (runtime/src/gs/framegen.hpp). PS2_FPS sets it at the start.
+inline constexpr std::uint32_t kMaxVideoFps = 480;
+void set_video_fps(std::uint32_t fps);
+std::uint32_t video_fps();
+}

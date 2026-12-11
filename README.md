@@ -1,0 +1,136 @@
+# Mega Man X8 Recomp
+
+[![GitHub stars](https://img.shields.io/github/stars/desmou/MMX8Recomp?style=flat)](https://github.com/desmou/MMX8Recomp)
+[![Windows preview 0.1.0](https://img.shields.io/badge/Windows_preview-v0.1.0-blue)](https://github.com/desmou/MMX8Recomp/releases/tag/v0.1.0)
+[![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
+
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
+**Mega Man X8** for PlayStation 2 runs natively on PC using a copy you build from your own disc, at up to 4K and 240 frames per second. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMX8Recomp/releases/download/v0.1.0/Mega-Man-X8-Recomp-Windows-x64.exe) · [0.1.0 release notes](release/notes-0.1.0.md)
+
+> **USA PlayStation 2 disc required.** Use an `.iso` image of your own disc, serial `SLUS-20960`. Convert a CHD or CSO copy to ISO first. The launcher contains no game data.
+
+## What you need
+
+An Intel or AMD x64 PC with Windows 10 or 11, a graphics card with a Direct3D 12 driver, a writable install folder and about 2 GB free beyond your disc image. First setup needs internet: the launcher downloads its own compiler and build tools (about 350 MB) and compiles the game on your PC. Nothing else has to be installed.
+
+## Set it up
+
+### 1. Install the game
+
+1. Open **Mega-Man-X8-Recomp-Windows-x64.exe** and click **Choose ISO…** when you’re ready to select your disc image.
+2. Choose **Standard** for a Start menu shortcut and account-based saves, or **Portable** to keep the game and saves together. Select a writable folder and click **Install**.
+3. Let the launcher check the disc and build the game. The status line names the current step, and **Build & updates → Open Log** shows the details. The build took about six minutes on a recent desktop PC; an older PC or a slow connection needs longer.
+
+The installation keeps your disc image available to the game: as a link that takes no extra space when the image is on the same drive, or as a copy (another 2.3 GB) when it is on a different one.
+
+**Using RecompLauncher.** Extract the Windows x64 ZIP to a library folder, keeping the EXE and `recomplauncher.json` together. In RecompLauncher, enable **Settings → Developers → Developer tools**, then choose **Add a build** and select that folder. In Easy Setup, choose your USA disc image and start the build. Play opens the game directly, including offline after setup. The game page offers window mode, resolution, frame rate and picture settings.
+
+Managed saves and settings live under `recompdata` in that library folder. For a local **Add a build** entry, copy `recompdata/Memory Cards/mmx8.ps2` and `recompdata/keys.ini` to back them up. The disc image has 2,447,998,976 bytes and CRC32 `d2191196`, the values Redump lists for the USA disc. An image of another size is accepted when the game program on it is the retail one.
+
+### 2. Check the installation
+
+The Home button changes to **Play** when the game is ready. After playing and saving, a Portable installation contains these files.
+
+```text
+Mega Man X8 Recomp.exe
+Data/
+  Installations/           Built game
+  Tools/                   Compiler and build tools
+  Memory Cards/mmx8.ps2    Memory card
+  keys.ini                 Keys and graphics settings
+  states/                  Quick saves
+  logs/                    The game's logs
+```
+
+### 3. Play
+
+Press **Play**. The installed game can run offline. Save to the memory card from the game's own menus as on the console, or press **F5** for a quick save of the whole game and **F8** to load it.
+
+### If something goes wrong
+
+- If the disc is rejected, the launcher says what it found. It accepts the USA disc `SLUS-20960` with its original game program, in `.iso` form.
+- If the build stops, open **Build & updates → Open Log**; the reason is at the end. Choose the image again to retry. Tools already downloaded are kept.
+- If a download fails, check the connection and any security software that blocks downloads from GitHub, python.org or frippery.org, then retry.
+- If setup says a folder’s path is too long, move the game folder nearer the drive root, such as `C:\Games`, and set it up again.
+- If a scene stutters the first time you see it, the game met a vector program that the test run during setup did not reach and compiled it on the spot. It is kept for the next time; **Build & updates → Rebuild game** builds everything recorded so far into the game.
+- If the picture cannot keep up, press **F1** and choose a lower resolution, or set **Frame rate** to Original.
+- If something looks or sounds wrong, press **F9**. It saves a problem report in the `reports` folder beside your saves. Reports contain game data: keep them private and describe the problem in words when you report it.
+
+### Updating
+
+**Build & updates → Check for Updates…** opens the project's Releases page. Download the new EXE, close the game and the old launcher, open the new EXE, click **Use existing installation…** and select the folder containing the installed launcher. The new version rebuilds the game from the disc image your installation kept. Your memory card, quick saves and settings stay. Under RecompLauncher, that launcher brings the updates.
+
+## Saves and removal
+
+| Mode | Player data folder |
+| --- | --- |
+| Standard | `%APPDATA%\Mega Man X8 Recomp\` |
+| Portable | `Data\` inside the chosen installation folder |
+| RecompLauncher | `recompdata\` in the library folder |
+
+With the game and launcher closed, back up `Memory Cards\mmx8.ps2`, `keys.ini` and `states`. To move a Portable installation, move the whole folder and reopen **Mega Man X8 Recomp.exe**. To uninstall it, back up `Data` outside that folder first, then delete the folder. For Standard, remove the dedicated install folder and its Start menu shortcut. Your account retains the player data.
+
+## Graphics
+
+Choose the settings in the launcher's **Graphics** page, or press **F1** during play to open the quick menu over the paused game. Both write the same lines of `keys.ini`.
+
+- **Resolution** draws the game at 1 to 6 times the console's own resolution. 3× fills a 1080p screen, 4× a 1440p screen and 5× a 4K screen. The launcher picks the step that fills your screen the first time.
+- **Frame rate** shows pictures made between the game's own 60 a second, for 120, 180 or 240 pictures a second on a screen that refreshes that fast. The game itself runs at its original speed, and its picture arrives about a hundredth of a second later. Original turns this off.
+- **Picture look** chooses how the picture is enlarged to the window: sharp, crisp or soft, each with or without smoothed edges. **F2** steps through the looks during play.
+- **Text and menus** sets how sharply the 2D parts are drawn above 1×.
+- **Window mode** opens the game in a window or fullscreen. **F11** switches during play.
+
+## Controls
+
+A controller works as soon as it is plugged in; its buttons are those of the PlayStation pad in the same places. The keyboard and mouse stand for the pad's buttons as follows.
+
+| PlayStation button | Default keys |
+| --- | --- |
+| D-pad | Arrow keys |
+| Left stick | W, A, S, D |
+| Right stick | I, J, K, L |
+| Cross | Space, Enter |
+| Circle | E, middle mouse button |
+| Square | Left mouse button |
+| Triangle | Right mouse button |
+| L1 / R1 | Left Shift / F |
+| L2 / R2 | Q / R |
+| Start | Esc |
+| Select | Tab, Backspace |
+
+Press **F1** and choose **Keys** to see or change them during play, or use **Controls → Edit keys…** in the launcher to open `keys.ini`. The function keys belong to the program: **F1** quick menu, **F2** picture look, **F5** quick save, **F8** quick load, **F9** problem report, **F11** fullscreen. On a controller, hold Select and press Start for the quick menu.
+
+## Known limitations
+
+Testing covered setup from the disc on one Windows 11 PC with an Nvidia card, the standalone and RecompLauncher command paths, the title screen, menus and the opening stage at 4K and 120 frames per second. A complete playthrough, hands-on controller testing, AMD and Intel graphics cards and Windows 10 remain open. Pictures made between the game's own can show brief artefacts around fast-moving objects and at scene changes. A scene the setup's test run did not reach compiles its vector programs the first time it is shown, which can stutter once. The game does not offer a widescreen mode. The launcher is unsigned, so Windows SmartScreen may ask before opening it.
+
+## Building from source
+
+From a tagged source archive or a clean checkout, run the following in the folder containing `release/` with Python 3.11 or newer on Windows.
+
+```powershell
+python release/package.py --fetch-windows-tools
+```
+
+The packager verifies the pinned compiler download and writes the launcher, the RecompLauncher ZIP and `SHA256SUMS` under `dist/`. The launcher embeds the translator's source from `src/` and the build scripts only.
+
+The default launcher uses the project's own artwork. To build a launcher with your own artwork, install Pillow on the build machine and pass `--launcher-art <folder>` to the packager. Supply a square `icon.png` (256 px or larger), a 16:9 `backdrop.jpg`, and a transparent `title-logo.png`. The packager embeds them in the EXE.
+
+## Contributing
+
+Report the launcher version, install mode, Windows version, GPU and driver, the stage or menu, and steps to reproduce the issue. For a rights concern, identify the affected path or release. Keep disc images, generated game code, problem reports, saves and captures private. Remove personal paths from log excerpts.
+
+Submit original or appropriately licensed source with its notices and use synthetic test fixtures. Update the corresponding SHA-256 entries in `release/public-files.sha256` in the same commit; `python release/package.py --write-manifest` writes them from a reviewed working tree. The packager verifies the committed tree or the files in a source archive. A full checkout can also verify the release history.
+
+```powershell
+python -m unittest discover -s tests -p "test_*.py"
+python release/check_history.py
+python release/package.py --check
+```
+
+## License
+
+Copyright © 2026 Mega Man X8 Recomp contributors. The project’s original code and documentation are licensed under the GNU General Public License, version 3 only (`GPL-3.0-only`). Third-party components retain their own licenses. [Project license](LICENSE) · [Upstream authors and component licenses](THIRD_PARTY.md)
+
+The game and its trademarks belong to their respective owners. This is an independent project unaffiliated with Capcom or Sony Interactive Entertainment.

@@ -1,0 +1,24 @@
+# Credits and licenses
+
+| Component | How this project uses it | Upstream |
+| --- | --- | --- |
+| ps2-native-recomp | The recompiler, PlayStation 2 runtime and window program derive from the MIT-licensed work of Samir Nuri and exoteric33 at `3f20af6`. The source includes the original notice and the part of the tool that the local build needs. This project adds inner resolutions up to 6×, the frame rate setting with pictures made between the game's own (`runtime/src/gs/framegen.cpp`, `framegen.hpp`, `gpu/framegen.inc`) and a window that uses the screen's real pixels on a scaled desktop. | [Source](https://github.com/exoteric33/ps2-native-recomp/tree/3f20af64d60e9f5de98cf018c27e54cdb45672f9) · [Included license](src/ps2-native-recomp/LICENSE) |
+| Command Mission Recomp | The Windows launcher and its installer derive from the GPL-3.0-only launcher of Command Mission Recomp. | [Source](https://github.com/desmou/MMXCMRecomp) |
+| wgpu-native v29.0.1.1 | First setup fetches the publisher's built library, which draws the game through Direct3D 12. It uses the MIT or Apache-2.0 license; its WebGPU headers use BSD-3-Clause. | [Publisher release](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1) |
+| SDL 2.32.10 | The locally built game uses SDL2 for windowing, input and audio. SDL2 uses the zlib license. | [SDL licensing](https://www.libsdl.org/license.php) |
+| DirectX Shader Compiler v1.9.2609 | First setup fetches `dxcompiler.dll` and `dxil.dll`, which compile the game's shaders. The archive contains their license files. | [Publisher release](https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.9.2609) |
+| CPython 3.13.16 (Windows x64) | Windows setup downloads the Python Software Foundation's embeddable ZIP, checks its SHA-256 and uses it privately for the local build. The archive contains its license and component notices. | [Publisher download](https://www.python.org/downloads/release/python-31316/) · [Python license](https://docs.python.org/3.13/license.html) |
+
+## Code included in the launcher downloads
+
+| Component | Shipped code and corresponding notices |
+| --- | --- |
+| LLVM-MinGW 20261117 | The launcher statically links Windows runtime code. The LLVM, MinGW-w64 runtime and winpthreads notices come from that exact x64 toolchain release. [Toolchain release](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261117) |
+
+The installed Windows launcher has a `Notices` folder. The source release includes the corresponding maintainer-supplied notices in `release/notices`. Each third-party component retains its own license.
+
+## Tools supplied separately
+
+On Windows, first setup downloads LLVM-MinGW 20260908, CMake, Ninja, MinGit and BusyBox to the player's tool cache, and checks each file's SHA-256. The running game uses that compiler for vector programs it meets for the first time. The publishers supply notices with their downloads. [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20260908) · [CMake](https://github.com/Kitware/CMake/releases/tag/v4.4.4) · [Ninja](https://github.com/ninja-build/ninja/releases/tag/v1.13.2) · [MinGit](https://github.com/git-for-windows/git/releases/tag/v2.56.0.windows.2) · [BusyBox for Windows](https://frippery.org/busybox/)
+
+The game is not part of this project. The disc image, everything read from it and the code translated from the game's program stay on the player's PC.
