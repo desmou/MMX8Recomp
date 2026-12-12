@@ -1,6 +1,7 @@
 #include "gpu.hpp"
 #include "hwdraw.hpp"
 #include "overlay.hpp"
+#include "screen_hdr.hpp"
 #include "setup.hpp"
 #include "tiles.hpp"
 #include "../framegen.hpp"
@@ -52,6 +53,8 @@ void swizzle_tables(std::vector<std::uint32_t> &out);
 
 namespace ps2::gs::gpu {
 
+void configure_surface();  // the swap chain for the window's size, present mode and format (below)
+
 namespace {
 
 enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kZMerge, kPipelines };
@@ -82,11 +85,14 @@ WGPUInstance g_instance = nullptr;
 WGPUAdapter g_adapter = nullptr;
 WGPUSurface g_surface = nullptr;
 WGPUTextureFormat g_surface_format = WGPUTextureFormat_Undefined;
+WGPUTextureFormat g_configured_format = WGPUTextureFormat_Undefined;  // the swap chain's format now (configure_surface; Undefined for a new surface)
+void *g_hinstance = nullptr;  // Windows: the window's module, for a new surface of the same window (configure_surface)
 WGPUPresentMode g_present_mode = WGPUPresentMode_Fifo;
 std::vector<WGPUPresentMode> g_offered_modes;  // what the window's surface offers (attach_surface)
 bool g_present_mode_forced = false;           // PS2_PRESENT_MODE chose it: the VSync setting does not change it
 std::uint32_t g_frame_latency = 0;  // pictures the swap chain may keep in flight; 0 = the library's default (2)
 std::uint32_t g_surface_width = 0, g_surface_height = 0;
+static const char *g_dx12_compiler = nullptr;  // "DXC" or "FXC" once Direct3D 12 is open
 WGPURenderPipeline g_blit = nullptr;
 // PS2_BLIT_CHECK=<file>: a second present pass from that WGSL file (the blit to compare with, e.g. blit.wgsl before a change), drawn
 // with g_blit into two textures of the window's size after every timed present of a PS2_GPU_PROFILE window run; the bytes are compared
@@ -100,6 +106,7 @@ DisplaySource g_last_src = {};
 // sit in a storage buffer like everything else here (no texture: the same code on every backend and in the browser build).
 struct Overlay {
     WGPURenderPipeline pipeline = nullptr;
+    WGPURenderPipeline pipeline_hdr = nullptr;  // the same, for the HDR picture: it lowers the alpha where the panel covers the game (hdr_shader)
     WGPUBindGroupLayout layout = nullptr;
     WGPUBindGroup group = nullptr;
     WGPUBuffer pixels = nullptr, rect = nullptr;
@@ -387,6 +394,11 @@ struct Range {
         hi = std::max(hi, b);
     }
 };
+
+namespace buttons {  // buttons.inc
+void wrote(const Range &r);
+void wrote_all();
+}
 
 using tiles::Words;
 
@@ -1483,6 +1495,9 @@ bool g_tex_dump_enabled = false;
 std::string g_tex_dump_dir;
 std::unordered_set<std::uint64_t> g_dumped_tex_keys;
 std::vector<std::array<std::uint32_t, kClutEntries>> g_dump_clut;
+// The button prompts (buttons.cpp) read the game's icons from the same processor copy of the uploaded textures and palettes.
+bool g_icon_mirror = false;
+inline bool tex_mirror() { return g_tex_overrides_enabled || g_tex_dump_enabled || g_icon_mirror; }
 
 // Canonical Huffman table construction (Huff::build, decode_huff) and RFC 1951 block
 // decoding in inflate_rfc1951 are derived from Mark Adler's puff.c / puff.h
@@ -3431,8 +3446,9 @@ std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uin
     op.image = im.id;
     const Range pal_range_of_upload = op.range;
     queue_pre(op);
+    buttons::wrote(op.range);
     const bool upload_changed = g_dec_on ? id_upload(op.rec, source ? mix64(g_cache_uid, 0xCAC4Eull) : n < kCacheMinBytes ? bytes_id(bytes, n) : fresh_id()) : true;  // after queue_pre, as hwcache below
-    if (g_tex_overrides_enabled || g_tex_dump_enabled) {
+    if (tex_mirror()) {
         if (op.range.lo < op.range.hi) {
             const std::uint32_t b0 = static_cast<std::uint32_t>(op.range.lo >> 8) & 0x3FFFu;
             const std::uint32_t b1 = static_cast<std::uint32_t>((op.range.hi - 1) >> 8) & 0x3FFFu;
@@ -3698,13 +3714,230 @@ void ensure_capacity() {
     if (changed || !g_group) rebuild_group();
 }
 
+// HDR output (ps2::g_options.hdr). Windows shows a swap chain of RGBA16Float as scRGB: linear light, 1.0 = 80 nits, values above 1 brighter,
+// on a screen in HDR mode (wgpu sets no colour space; Direct3D 12's default for that format is scRGB, for a swap chain made with it:
+// configure_surface makes a new surface when the format changes). The present pass draws as
+// without HDR into `picture`, an 8-bit texture of the window's size, and hdr_encode turns it into the swap chain: the game's sRGB colours
+// in linear light at the paper white (Windows' SDR content brightness unless the player sets one, so ordinary white looks as before),
+// and the brightest parts raised towards the peak (a curve from the knee up: the PS2 picture has no light brighter than white, so this
+// only lifts what is already near white). The quick menu, notices and the frame counter lower the picture's alpha where they cover it
+// (their pipeline_hdr), and keep their paper-white colours.
+struct HdrOut {
+    bool on = false;        // the swap chain is RGBA16Float and hdr_encode runs
+    bool offered = false;   // the window's surface offers RGBA16Float
+    bool drawing = false;   // within encode_present: this pass draws into `picture`
+    bool failed = false;    // the HDR pipeline could not be made: HDR stays off
+    void *hwnd = nullptr;   // the window, for screen::query (Windows)
+    WGPUTexture picture = nullptr;
+    WGPUTextureView picture_view = nullptr;
+    std::uint32_t width = 0, height = 0;
+    WGPURenderPipeline pipeline = nullptr;
+    WGPUBindGroupLayout layout = nullptr;
+    WGPUBindGroup group = nullptr;
+    WGPUBuffer params = nullptr;
+    float paper = 0.0f, ratio = 0.0f;  // in `params`: ordinary white in nits, highlight peak / paper white
+    int wanted = -1, paper_set = -1, peak_set = -1;  // the options at the last poll
+    int state = -1;                                  // the last state logged (hdr_poll)
+    std::chrono::steady_clock::time_point checked{};
+    screen::Hdr screen;
+} g_hdr;
+
+constexpr float kHdrKnee = 0.6f;  // linear light (sRGB 0.80) from where the brightest parts are raised
+
+constexpr const char *kHdrShader = R"(
+struct Params { paper: f32, ratio: f32, knee: f32, pad: f32 };
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var<uniform> p: Params;
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let q = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4<f32>(q * 2.0 - 1.0, 0.0, 1.0);
+}
+fn to_linear(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+@fragment
+fn fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let s = textureLoad(picture, vec2<i32>(at.xy), 0);
+    let c = to_linear(s.rgb);
+    let m = max(c.r, max(c.g, c.b));
+    var gain = 1.0;
+    if (p.ratio > 1.0 && m > p.knee) {
+        // m -> m + t^2 (ratio - 1): smooth at the knee, the peak at white; colours keep their hue (one gain for all three)
+        let t = (m - p.knee) / (1.0 - p.knee);
+        gain = 1.0 + s.a * t * t * (p.ratio - 1.0) / m;
+    }
+    return vec4<f32>(c * (gain * p.paper / 80.0), 1.0);
+}
+)";
+
+bool hdr_make() {
+    if (g_hdr.pipeline) return true;
+    if (g_hdr.failed) return false;
+    g_hdr.failed = true;
+    WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
+    source.code = view(kHdrShader);
+    WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+    md.nextInChain = &source.chain;
+    WGPUShaderModule module = wgpuDeviceCreateShaderModule(g_device, &md);
+    WGPUBindGroupLayoutEntry le[2] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
+    le[0].binding = 0;
+    le[0].visibility = WGPUShaderStage_Fragment;
+    le[0].texture.sampleType = WGPUTextureSampleType_Float;
+    le[0].texture.viewDimension = WGPUTextureViewDimension_2D;
+    le[1].binding = 1;
+    le[1].visibility = WGPUShaderStage_Fragment;
+    le[1].buffer.type = WGPUBufferBindingType_Uniform;
+    WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    ld.entryCount = 2;
+    ld.entries = le;
+    g_hdr.layout = wgpuDeviceCreateBindGroupLayout(g_device, &ld);
+    WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    pld.bindGroupLayoutCount = 1;
+    pld.bindGroupLayouts = &g_hdr.layout;
+    WGPUPipelineLayout pipeline_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
+    WGPUColorTargetState color = WGPU_COLOR_TARGET_STATE_INIT;
+    color.format = WGPUTextureFormat_RGBA16Float;
+    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
+    fragment.module = module;
+    fragment.entryPoint = view("fs");
+    fragment.targetCount = 1;
+    fragment.targets = &color;
+    WGPURenderPipelineDescriptor rd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    rd.layout = pipeline_layout;
+    rd.vertex.module = module;
+    rd.vertex.entryPoint = view("vs");
+    rd.fragment = &fragment;
+    g_hdr.pipeline = wgpuDeviceCreateRenderPipeline(g_device, &rd);
+    wgpuShaderModuleRelease(module);
+    wgpuPipelineLayoutRelease(pipeline_layout);
+    if (!g_hdr.pipeline) {
+        std::fprintf(stderr, "[gpu] cannot make the HDR pipeline: HDR output stays off\n");
+        return false;
+    }
+    g_hdr.params = make_buffer(16, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    g_hdr.failed = false;
+    return true;
+}
+
+// The 8-bit picture the present pass draws into, at the window's size (made again when that changes).
+bool hdr_picture(std::uint32_t width, std::uint32_t height) {
+    if (!width || !height || !g_hdr.pipeline) return false;
+    if (g_hdr.picture && g_hdr.width == width && g_hdr.height == height) return true;
+    if (g_hdr.group) wgpuBindGroupRelease(g_hdr.group);
+    if (g_hdr.picture_view) wgpuTextureViewRelease(g_hdr.picture_view);
+    if (g_hdr.picture) wgpuTextureRelease(g_hdr.picture);
+    WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.size = {width, height, 1};
+    td.format = g_surface_format;
+    td.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+    g_hdr.picture = wgpuDeviceCreateTexture(g_device, &td);
+    g_hdr.picture_view = g_hdr.picture ? wgpuTextureCreateView(g_hdr.picture, nullptr) : nullptr;
+    if (!g_hdr.picture_view) {
+        if (g_hdr.picture) wgpuTextureRelease(g_hdr.picture);
+        g_hdr.picture = nullptr, g_hdr.group = nullptr;
+        return false;
+    }
+    WGPUBindGroupEntry be[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
+    be[0].binding = 0;
+    be[0].textureView = g_hdr.picture_view;
+    be[1].binding = 1;
+    be[1].buffer = g_hdr.params;
+    be[1].size = 16;
+    WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    bd.layout = g_hdr.layout;
+    bd.entryCount = 2;
+    bd.entries = be;
+    g_hdr.group = wgpuDeviceCreateBindGroup(g_device, &bd);
+    g_hdr.width = width;
+    g_hdr.height = height;
+    return g_hdr.group != nullptr;
+}
+
+// The picture into the window's RGBA16Float texture.
+void hdr_encode(WGPUCommandEncoder enc, WGPUTextureView target) {
+    WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+    color.view = target;
+    color.loadOp = WGPULoadOp_Clear;
+    color.storeOp = WGPUStoreOp_Store;
+    color.clearValue = WGPUColor{0.0, 0.0, 0.0, 1.0};
+    WGPURenderPassDescriptor rd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+    rd.colorAttachmentCount = 1;
+    rd.colorAttachments = &color;
+    WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rd);
+    wgpuRenderPassEncoderSetPipeline(rp, g_hdr.pipeline);
+    wgpuRenderPassEncoderSetBindGroup(rp, 0, g_hdr.group, 0, nullptr);
+    wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
+    wgpuRenderPassEncoderEnd(rp);
+    wgpuRenderPassEncoderRelease(rp);
+}
+
+// Before a picture is taken from the swap chain: turns HDR output on or off as the options and the window's screen say (twice a second,
+// or at once when an option changed), and keeps the paper white and the peak up to date.
+void hdr_poll() {
+    if (!g_surface) return;
+    const int wanted = ps2::g_options.hdr.load(std::memory_order_relaxed);
+    const int paper_set = ps2::g_options.hdr_paper.load(std::memory_order_relaxed);
+    const int peak_set = ps2::g_options.hdr_peak.load(std::memory_order_relaxed);
+    const auto now = std::chrono::steady_clock::now();
+    if (wanted == g_hdr.wanted && paper_set == g_hdr.paper_set && peak_set == g_hdr.peak_set && now - g_hdr.checked < std::chrono::milliseconds(500)) return;
+    g_hdr.checked = now;
+    g_hdr.wanted = wanted;
+    g_hdr.paper_set = paper_set;
+    g_hdr.peak_set = peak_set;
+    // why it is off: 0 not asked for, 1 not Direct3D 12 or no RGBA16Float, 2 the screen is not in HDR mode, 3 no pipeline; 4 on
+    int state = 0;
+    if (wanted) {
+        if (!g_dx12_compiler || !g_hdr.offered || !g_hdr.hwnd) state = 1;
+        else if (!(g_hdr.screen = screen::query(g_hdr.hwnd)).on) state = 2;
+        else state = hdr_make() ? 4 : 3;
+    }
+    bool values_changed = false;
+    if (state == 4) {
+        const float paper = std::clamp(paper_set > 0 ? static_cast<float>(paper_set) : g_hdr.screen.sdr_white, 40.0f, 1000.0f);
+        float peak = peak_set > 0 ? static_cast<float>(peak_set) : paper;
+        if (g_hdr.screen.peak > 0.0f) peak = std::min(peak, g_hdr.screen.peak);
+        const float ratio = std::max(1.0f, peak / paper);
+        if (paper != g_hdr.paper || ratio != g_hdr.ratio) {
+            const float params[4] = {paper, ratio, kHdrKnee, 0.0f};
+            wgpuQueueWriteBuffer(g_queue, g_hdr.params, 0, params, sizeof params);
+            g_hdr.paper = paper;
+            g_hdr.ratio = ratio;
+            values_changed = true;
+            ++g_picture_epoch;  // a still picture is shown again with them
+        }
+    } else {
+        g_hdr.paper = g_hdr.ratio = 0.0f;
+    }
+    if ((state == 4) != g_hdr.on) {
+        g_hdr.on = state == 4;
+        configure_surface();
+    }
+    if (state != g_hdr.state || (state == 4 && values_changed)) {
+        if (state == 4)
+            std::fprintf(stderr, "[gpu] HDR output on: ordinary white %.0f nits, highlights up to %.0f nits (the screen's peak %.0f)\n", g_hdr.paper,
+                         g_hdr.paper * g_hdr.ratio, g_hdr.screen.peak);
+        else if (state == 1)
+            std::fprintf(stderr, "[gpu] HDR output needs Direct3D 12 and a window that offers RGBA16Float: off\n");
+        else if (state == 2)
+            std::fprintf(stderr, "[gpu] HDR output waits: Windows shows this screen in SDR (Settings > Display > Use HDR)\n");
+        else if (state == 0 && g_hdr.state > 0)
+            std::fprintf(stderr, "[gpu] HDR output off\n");
+        g_hdr.state = state;
+    }
+    ps2::g_options.hdr_status.store(state, std::memory_order_relaxed);
+    if (state >= 2) ps2::g_options.hdr_windows_white.store(static_cast<int>(g_hdr.screen.sdr_white + 0.5f), std::memory_order_relaxed);
+}
+
 void draw_counter(WGPURenderPassEncoder rp);  // the frame counter (below)
 
 // The picture onto the window's texture: the blit (blit.wgsl) and the overlay panel, one render pass. With `pipeline` (PS2_BLIT_CHECK)
 // that present pass instead of g_blit, and no overlay.
 void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPassTimestampWrites *timestamps, WGPURenderPipeline pipeline = nullptr) {
+    // HDR: everything below draws as without it, into the 8-bit picture; hdr_encode then fills the window's swap chain from that
+    g_hdr.drawing = !pipeline && g_hdr.on && hdr_picture(g_surface_width, g_surface_height);
     WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
-    color.view = view;
+    color.view = g_hdr.drawing ? g_hdr.picture_view : view;
     color.loadOp = WGPULoadOp_Clear;
     color.storeOp = WGPUStoreOp_Store;
     color.clearValue = WGPUColor{0.0, 0.0, 0.0, 1.0};
@@ -3725,13 +3958,15 @@ void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPass
         const std::uint32_t ox = std::min(g_overlay.x, g_surface_width - 1), oy = std::min(g_overlay.y, g_surface_height - 1);
         const std::uint32_t ow = std::min(g_overlay.width, g_surface_width - ox), oh = std::min(g_overlay.height, g_surface_height - oy);
         wgpuRenderPassEncoderSetViewport(rp, static_cast<float>(ox), static_cast<float>(oy), static_cast<float>(ow), static_cast<float>(oh), 0.0f, 1.0f);
-        wgpuRenderPassEncoderSetPipeline(rp, g_overlay.pipeline);
+        wgpuRenderPassEncoderSetPipeline(rp, g_hdr.drawing && g_overlay.pipeline_hdr ? g_overlay.pipeline_hdr : g_overlay.pipeline);
         wgpuRenderPassEncoderSetBindGroup(rp, 0, g_overlay.group, 0, nullptr);
         wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
     }
     if (!pipeline && ps2::g_options.fps_counter.load(std::memory_order_relaxed) && g_surface_width && g_surface_height) draw_counter(rp);
     wgpuRenderPassEncoderEnd(rp);
     wgpuRenderPassEncoderRelease(rp);
+    if (g_hdr.drawing) hdr_encode(enc, view);
+    g_hdr.drawing = false;
 }
 
 // PS2_BLIT_CHECK: the present pass of g_blit and of g_blit_ref into two textures of the window's size, read back and compared byte by byte.
@@ -4957,6 +5192,8 @@ void attrs(std::uint32_t *rec, int n, const Vertex &v, bool fst, const Vertex *c
     rec[11] |= static_cast<std::uint32_t>(v.f) << (8 * n);
 }
 
+#include "buttons.inc"
+
 }
 
 Mode g_current_mode = Mode::off;
@@ -4987,7 +5224,6 @@ static std::string find_dxc() {
     return {};
 }
 
-static const char *g_dx12_compiler = nullptr;  // "DXC" or "FXC" once Direct3D 12 is open
 
 // One try at starting a graphics API: an instance, an adapter and a device. On failure everything made is released again and false comes
 // back, so the next API can be tried. A software adapter (Direct3D's WARP) is only taken when software_ok: a real graphics chip on
@@ -5221,9 +5457,12 @@ bool init(Mode m) {
     g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 3ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);  // two picture places, and one for a made picture (framegen.inc)
     g_cache = make_buffer(static_cast<std::uint64_t>(kCacheWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     init_tex_overrides();
-    const std::uint64_t decoded_words = static_cast<std::uint64_t>(kCachedWords) + kDecodedWords + (g_tex_overrides_enabled ? kDecodedOverrideWords : 0);
-    const WGPUBufferUsage decoded_usage = WGPUBufferUsage_Storage | (g_tex_overrides_enabled ? WGPUBufferUsage_CopyDst : 0);
-    g_decoded = make_buffer(decoded_words * 4, decoded_usage);  // the kept textures, then this submit's pictures (plus override space only when PS2_TEX_OVERRIDES is on)
+    const std::uint64_t icons_at = static_cast<std::uint64_t>(kCachedWords) + kDecodedWords + (g_tex_overrides_enabled ? kDecodedOverrideWords : 0);
+    const std::uint64_t decoded_words = icons_at + buttons::kIconWords;
+    const WGPUBufferUsage decoded_usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
+    // the kept textures, then this submit's pictures (plus override space only when PS2_TEX_OVERRIDES is on), then the button prompts' pictures
+    g_decoded = make_buffer(decoded_words * 4, decoded_usage);
+    buttons::init(static_cast<std::uint32_t>(icons_at));
     if (const char *decode = std::getenv("PS2_DECODE")) g_decode = std::atoi(decode) != 0;
     if (const char *cache = std::getenv("PS2_DECODE_CACHE")) g_dec_on = std::atoi(cache) != 0, g_dec_small = std::atoi(cache) != 2;  // 0 off, 2 not for small batches
     g_dec_stat = !os::env("PS2_DECODE_CACHE_STAT").empty();
@@ -5539,6 +5778,10 @@ void draw(const State &st, const Vertex *v, int count) {
     default:
         return;
     }
+    if (buttons::g_survey) [[unlikely]] buttons::survey(setup, v, count, prim, fst);
+    // a button icon of the game drawn as another controller's (buttons.inc): the piece reads a picture through a set-up of its own
+    std::uint32_t swapped_setup[kSetupWords];
+    const bool swapped = buttons::g_active && !g_live && (flags & 2u) && cache.mip[0] == 0 && buttons::swap(setup, v, count, prim, fst, rec, swapped_setup);
     if (stat::g_on) [[unlikely]] stat::shape(st, attr, v, count, flags, minx, miny, maxx, maxy, cache.tex.lo, cache.tex.hi);
     if (g_batch_log_frame > 1 && frame_count() == g_batch_log_frame) [[unlikely]] {  // PS2_BATCH_LOG=<frame>: every shape of that frame, for working out how the batches could be cut differently offline
         int r[4] = {0, 0, 0, 0};
@@ -5658,7 +5901,18 @@ void draw(const State &st, const Vertex *v, int count) {
     const std::size_t setups = b.setups.size() / kSetupWords;
     std::uint32_t setup_index;
     bool new_setup = false;
-    if (setups && b.setup_serial == cache.serial) {
+    if (swapped) [[unlikely]] {
+        if (setups && std::memcmp(b.setups.data() + (setups - 1) * kSetupWords, swapped_setup, kSetupWords * 4) == 0 &&
+            std::memcmp(b.mips.data() + (setups - 1) * kMipWords, cache.mip, kMipWords * 4) == 0) {
+            setup_index = static_cast<std::uint32_t>(setups - 1);
+        } else {
+            setup_index = static_cast<std::uint32_t>(setups);
+            new_setup = true;
+            b.setups.insert(b.setups.end(), swapped_setup, swapped_setup + kSetupWords);
+            b.mips.insert(b.mips.end(), cache.mip, cache.mip + kMipWords);
+        }
+        b.setup_serial = 0;  // the next piece with the game's own set-up adds that one again
+    } else if (setups && b.setup_serial == cache.serial) {
         // the setup words did not change since the shape that wrote the last entry (the cache is only rebuilt in the block at the top)
         setup_index = static_cast<std::uint32_t>(setups - 1);
     } else {
@@ -5712,7 +5966,7 @@ void draw(const State &st, const Vertex *v, int count) {
         if (g_stream) tiles::feed(g_stream, b.prims.data(), shapes);
         else if (b.route != 1 && tiles_to_helper() && tiles::backlog() < tiles::kMaxBacklog) g_stream = tiles::open(b.prims.data(), shapes);
     }
-    if (g_exact.pending_valid || g_exact.state == 1) [[unlikely]] exact_follow(rec, setup);  // it does nothing else (most shapes: a call saved)
+    if (g_exact.pending_valid || g_exact.state == 1) [[unlikely]] exact_follow(rec, swapped ? swapped_setup : setup);  // it does nothing else (most shapes: a call saved)
     if (g_live && b.route == 1) [[unlikely]] hw::live_shape(cache.look, setup, rec, fresh_batch);  // the card's checks start now
     b.minx = std::min(b.minx, minx);
     b.miny = std::min(b.miny, miny);
@@ -5763,6 +6017,7 @@ void local_copy(const State &s) {
     const std::uint64_t buf = s.bitbltbuf, pos = s.trxpos, reg = s.trxreg;
     const std::uint32_t w = static_cast<std::uint32_t>(reg) & 0xFFFu, h = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
     if (!w || !h) return;
+    buttons::wrote_all();  // a copy inside graphics memory: the processor's copy of the textures does not follow it
     if (g_live) {  // the copy reads the source rectangle and overwrites the destination rectangle
         const int sx = static_cast<int>(pos) & 0x7FF, sy = static_cast<int>(pos >> 16) & 0x7FF, dx = static_cast<int>(pos >> 32) & 0x7FF, dy = static_cast<int>(pos >> 48) & 0x7FF;
         const Range from = pages(static_cast<std::uint32_t>(buf) & 0x3FFFu, static_cast<std::uint32_t>(buf >> 16) & 0x3Fu, static_cast<std::uint32_t>(buf >> 24) & 0x3Fu, sx, sy, sx + static_cast<int>(w) - 1, sy + static_cast<int>(h) - 1);
@@ -5820,7 +6075,7 @@ void load_clut(std::uint64_t tex0, std::uint64_t texclut) {
     op.range = csm ? region(cbp, cbw, cpsm, static_cast<int>(cou * 16), static_cast<int>(cov), static_cast<int>(cou * 16 + 255), static_cast<int>(cov))
                    : region(cbp, 1, cpsm, 0, 0, 15, 15);
     queue_pre(op);
-    if ((g_tex_dump_enabled || g_tex_overrides_enabled) && !g_swizzle.empty() && g_state_vram_1x.size() >= kMemorySize) {
+    if (tex_mirror() && !g_swizzle.empty() && g_state_vram_1x.size() >= kMemorySize) {
         flush_pending_vram_copies_overlapping(op.range.lo, op.range.hi);
         if (g_dump_clut.size() < kClutSlots) g_dump_clut.assign(kClutSlots, {});
         g_dump_clut[next] = g_dump_clut[g_clut_slot];
@@ -5862,6 +6117,7 @@ void flush() {
     if (stat::g_on) stat::frame_end();
     dec_stat_frame();
     poll_tex_overrides_frame();
+    buttons::frame();
     if (hwcache::g_on && hwcache::counting()) {
         if (hwcache::verify_on()) {
             static std::vector<std::uint8_t> memory(kMemorySize);
@@ -6112,9 +6368,10 @@ void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, co
     if (stat::g_on) stat::state_loaded();
     if (hwcache::g_on) hwcache::state_loaded();
     dec_reset();  // memory and palette are new: nothing kept is valid
+    buttons::wrote_all();
     const std::size_t words = kMemorySize / 4;
     const std::uint32_t from = scale * scale, to = g_scale * g_scale;
-    if ((g_tex_overrides_enabled || g_tex_dump_enabled) && from > 0 && vram.size() >= words * from) {
+    if (tex_mirror() && from > 0 && vram.size() >= words * from) {
         std::memset(g_dbp_tex_key, 0, sizeof g_dbp_tex_key);
         std::memset(g_dbp_whole_upload, 0, sizeof g_dbp_whole_upload);
         g_pending_vram_copies.clear();
@@ -6126,7 +6383,7 @@ void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, co
             std::memcpy(&g_state_vram_1x[w * 4], &word, 4);
         }
     }
-    if ((g_tex_dump_enabled || g_tex_overrides_enabled) && clut.size() >= kClutEntries) {
+    if (tex_mirror() && clut.size() >= kClutEntries) {
         if (g_dump_clut.size() < kClutSlots) g_dump_clut.assign(kClutSlots, {});
         std::memcpy(g_dump_clut[g_clut_slot].data(), clut.data(), kClutEntries * 4);
     }
@@ -6187,7 +6444,30 @@ void configure_surface() {
     ++g_picture_epoch;
     WGPUSurfaceConfiguration config = WGPU_SURFACE_CONFIGURATION_INIT;
     config.device = g_device;
-    config.format = g_surface_format;
+    config.format = g_hdr.on ? WGPUTextureFormat_RGBA16Float : g_surface_format;
+    // Windows keeps the colour space a window's swap chain started with when wgpu changes only its format: one made for the 8-bit
+    // format and switched to RGBA16Float is still read as sRGB (values above 1 clip to SDR white), and back the other way the 8-bit
+    // colours are read as linear light (everything dim). A new format gets a new surface, so a new swap chain with the format's own
+    // colour space (scRGB for RGBA16Float).
+#ifdef _WIN32
+    if (g_configured_format != WGPUTextureFormat_Undefined && g_configured_format != config.format && g_hdr.hwnd) {
+        wgpuSurfaceUnconfigure(g_surface);
+        wgpuSurfaceRelease(g_surface);
+        pump();
+        WGPUSurfaceSourceWindowsHWND source = WGPU_SURFACE_SOURCE_WINDOWS_HWND_INIT;
+        source.hinstance = g_hinstance;
+        source.hwnd = g_hdr.hwnd;
+        WGPUSurfaceDescriptor sd = WGPU_SURFACE_DESCRIPTOR_INIT;
+        sd.nextInChain = &source.chain;
+        g_surface = wgpuInstanceCreateSurface(g_instance, &sd);
+        if (!g_surface) {
+            std::fprintf(stderr, "[gpu] cannot make the window's surface again: nothing more is shown\n");
+            g_configured_format = WGPUTextureFormat_Undefined;
+            return;
+        }
+    }
+#endif
+    g_configured_format = config.format;
     config.usage = WGPUTextureUsage_RenderAttachment;
     config.width = std::max(g_surface_width, 1u);
     config.height = std::max(g_surface_height, 1u);
@@ -6250,6 +6530,7 @@ bool attach_surface(const SurfaceTarget &target) {
 #endif
     g_surface = wgpuInstanceCreateSurface(g_instance, &sd);
     if (!g_surface) return false;
+    g_configured_format = WGPUTextureFormat_Undefined;
     WGPUSurfaceCapabilities caps = WGPU_SURFACE_CAPABILITIES_INIT;
     if (wgpuSurfaceGetCapabilities(g_surface, g_adapter, &caps) != WGPUStatus_Success || !caps.formatCount) {
         wgpuSurfaceRelease(g_surface);
@@ -6257,6 +6538,12 @@ bool attach_surface(const SurfaceTarget &target) {
         return false;
     }
     g_surface_format = caps.formats[0];
+    g_hdr.offered = false;
+    for (std::size_t i = 0; i < caps.formatCount; ++i) g_hdr.offered |= caps.formats[i] == WGPUTextureFormat_RGBA16Float;
+#ifdef _WIN32
+    g_hdr.hwnd = target.surface;
+    g_hinstance = target.display;
+#endif
     for (std::size_t i = 0; i < caps.formatCount; ++i)
         if (caps.formats[i] == WGPUTextureFormat_BGRA8Unorm || caps.formats[i] == WGPUTextureFormat_RGBA8Unorm) {
             g_surface_format = caps.formats[i];
@@ -6293,6 +6580,8 @@ bool attach_surface(const SurfaceTarget &target) {
     wgpuSurfaceCapabilitiesFreeMembers(caps);
     g_surface_width = target.width;
     g_surface_height = target.height;
+    g_hdr.wanted = -1;  // HDR asked for at the start: the first swap chain is already RGBA16Float
+    hdr_poll();
     configure_surface();
 
     // PS2_BLIT_SHADER=<file>: the present pass from this WGSL text instead of the built-in blit.wgsl (measuring aid, as PS2_GS_SHADER)
@@ -6729,6 +7018,7 @@ bool present(const DisplaySource &src) {
     static FakeStatus fake;
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     const auto acquire_from = PresentLog::Clock::now();
+    hdr_poll();
     ps2::hitch::enter_present_stage("waiting for the next screen picture (wgpuSurfaceGetCurrentTexture)");
     const bool faked = fake.hit();
     if (faked && !fake.status) std::this_thread::sleep_for(std::chrono::seconds(12));
@@ -6861,6 +7151,8 @@ bool make_overlay_pipeline() {
     rd.vertex.entryPoint = view("vs");
     rd.fragment = &fragment;
     g_overlay.pipeline = wgpuDeviceCreateRenderPipeline(g_device, &rd);
+    blend.alpha.srcFactor = WGPUBlendFactor_Zero;  // alpha = what the game's picture keeps of its own colour
+    g_overlay.pipeline_hdr = wgpuDeviceCreateRenderPipeline(g_device, &rd);
     wgpuShaderModuleRelease(module);
     wgpuPipelineLayoutRelease(pipeline_layout);
     g_overlay.rect = make_buffer(16, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
@@ -6908,6 +7200,7 @@ constexpr std::uint32_t kBack = 0x99000000u, kAmber = 0xFF00B4FFu, kGreen = 0xFF
 
 struct State {
     WGPURenderPipeline pipeline = nullptr;
+    WGPURenderPipeline pipeline_hdr = nullptr;  // as Overlay::pipeline_hdr
     WGPUBindGroup group = nullptr;
     WGPUBuffer pixels = nullptr, rect = nullptr;
     std::vector<std::uint32_t> image;
@@ -6970,6 +7263,8 @@ bool make() {
     rd.vertex.entryPoint = view("vs");
     rd.fragment = &fragment;
     g.pipeline = wgpuDeviceCreateRenderPipeline(g_device, &rd);
+    blend.alpha.srcFactor = WGPUBlendFactor_Zero;  // as the overlay's pipeline_hdr
+    g.pipeline_hdr = wgpuDeviceCreateRenderPipeline(g_device, &rd);
     wgpuShaderModuleRelease(module);
     wgpuPipelineLayoutRelease(pipeline_layout);
     if (!g.pipeline) {
@@ -7035,7 +7330,7 @@ void draw_counter(WGPURenderPassEncoder rp) {
     wgpuQueueWriteBuffer(g_queue, g.rect, 0, rect, sizeof rect);
     wgpuRenderPassEncoderSetViewport(rp, static_cast<float>(margin), static_cast<float>(margin), static_cast<float>(kWidth * scale),
                                      static_cast<float>(height * scale), 0.0f, 1.0f);
-    wgpuRenderPassEncoderSetPipeline(rp, g.pipeline);
+    wgpuRenderPassEncoderSetPipeline(rp, g_hdr.drawing && g.pipeline_hdr ? g.pipeline_hdr : g.pipeline);
     wgpuRenderPassEncoderSetBindGroup(rp, 0, g.group, 0, nullptr);
     wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
 }
@@ -7092,6 +7387,7 @@ bool present_again() {
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
     const std::uint32_t tail[3] = {static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
     wgpuQueueWriteBuffer(g_queue, g_blit_params, 20, tail, sizeof tail);
+    hdr_poll();
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     wgpuSurfaceGetCurrentTexture(g_surface, &st);
     if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {

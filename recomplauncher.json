@@ -22,10 +22,10 @@
     "label": "Download build tools and build the game from your disc",
     "keeps_copy": true,
     "done": [
-      "{data}/Installations/0d791be173248a51/SLUS-20960/ready",
-      "{data}/Installations/0d791be173248a51/SLUS-20960/build/native-mmx8/ps2run.exe",
-      "{data}/Installations/0d791be173248a51/SLUS-20960/build/native-mmx8/SDL2.dll",
-      "{data}/Installations/0d791be173248a51/SLUS-20960/games/mmx8/disc.iso"
+      "{data}/Installations/13012e5cfb286016/SLUS-20960/ready",
+      "{data}/Installations/13012e5cfb286016/SLUS-20960/build/native-mmx8/ps2run.exe",
+      "{data}/Installations/13012e5cfb286016/SLUS-20960/build/native-mmx8/SDL2.dll",
+      "{data}/Installations/13012e5cfb286016/SLUS-20960/games/mmx8/disc.iso"
     ]
   },
   "saves": ["{data}/Memory Cards/mmx8.ps2", "{data}/keys.ini"],
@@ -142,6 +142,70 @@
         {"label": "Off", "args": ["--fps-counter=off"]},
         {"label": "Frame rates", "args": ["--fps-counter=on"]},
         {"label": "Rates and frame times", "args": ["--fps-counter=graph"]}
+      ]
+    },
+    {
+      "id": "hdr",
+      "label": "HDR",
+      "group": "Picture",
+      "help": "Shows the game on an HDR screen with brighter highlights. Needs Use HDR turned on for the screen in Windows' display settings, and Direct3D 12.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Off", "args": ["--hdr=off"]},
+        {"label": "On", "args": ["--hdr=on"]}
+      ]
+    },
+    {
+      "id": "hdr_paper_white",
+      "label": "HDR paper white",
+      "group": "Picture",
+      "help": "How bright ordinary white is in HDR. Windows' SDR brightness matches the rest of the desktop.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Windows' SDR brightness", "args": ["--hdr-paper-white=windows"]},
+        {"label": "80 nits", "args": ["--hdr-paper-white=80"]},
+        {"label": "100 nits", "args": ["--hdr-paper-white=100"]},
+        {"label": "120 nits", "args": ["--hdr-paper-white=120"]},
+        {"label": "160 nits", "args": ["--hdr-paper-white=160"]},
+        {"label": "200 nits", "args": ["--hdr-paper-white=200"]},
+        {"label": "240 nits", "args": ["--hdr-paper-white=240"]},
+        {"label": "280 nits", "args": ["--hdr-paper-white=280"]},
+        {"label": "320 nits", "args": ["--hdr-paper-white=320"]},
+        {"label": "400 nits", "args": ["--hdr-paper-white=400"]}
+      ]
+    },
+    {
+      "id": "hdr_peak",
+      "label": "HDR highlights",
+      "group": "Picture",
+      "help": "How bright the brightest parts of the picture may become in HDR, up to the screen's own peak.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Not raised", "args": ["--hdr-peak=off"]},
+        {"label": "Up to 400 nits", "args": ["--hdr-peak=400"]},
+        {"label": "Up to 600 nits", "args": ["--hdr-peak=600"]},
+        {"label": "Up to 800 nits", "args": ["--hdr-peak=800"]},
+        {"label": "Up to 1000 nits", "args": ["--hdr-peak=1000"]},
+        {"label": "Up to 1500 nits", "args": ["--hdr-peak=1500"]},
+        {"label": "Up to 2000 nits", "args": ["--hdr-peak=2000"]}
+      ]
+    },
+    {
+      "id": "button_prompts",
+      "label": "Button prompts",
+      "group": "Controls",
+      "help": "The button icons the game shows. Automatic matches the controller plugged in: PlayStation, Xbox or Nintendo Switch.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Automatic", "args": ["--button-prompts=auto"]},
+        {"label": "The game's own", "args": ["--button-prompts=original"]},
+        {"label": "PlayStation", "args": ["--button-prompts=playstation"]},
+        {"label": "Xbox", "args": ["--button-prompts=xbox"]},
+        {"label": "Nintendo Switch", "args": ["--button-prompts=switch"]}
       ]
     },
     {

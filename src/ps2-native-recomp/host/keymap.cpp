@@ -183,6 +183,20 @@ std::string with_fps_counter(const std::string &file_text, int counter) {
     return with_line(file_text, "showfps", std::string("show_fps = ") + fps_counter_word(counter));
 }
 std::string with_vsync(const std::string &file_text, int vsync) { return with_line(file_text, "vsync", std::string("vsync = ") + vsync_word(vsync)); }
+std::string with_hdr(const std::string &file_text, bool on) { return with_line(file_text, "hdr", std::string("hdr = ") + (on ? "on" : "off")); }
+std::string with_hdr_paper(const std::string &file_text, int nits) {
+    return with_line(file_text, "hdrpaperwhite", "hdr_paper_white = " + (nits > 0 ? std::to_string(nits) : std::string("windows")));
+}
+const char *button_prompts_word(int prompts) {
+    static const char *const kWords[] = {"auto", "original", "playstation", "xbox", "switch"};
+    return kWords[prompts >= 0 && prompts <= 4 ? prompts : 0];
+}
+std::string with_button_prompts(const std::string &file_text, int prompts) {
+    return with_line(file_text, "buttonprompts", std::string("button_prompts = ") + button_prompts_word(prompts));
+}
+std::string with_hdr_peak(const std::string &file_text, int nits) {
+    return with_line(file_text, "hdrpeak", "hdr_peak = " + (nits > 0 ? std::to_string(nits) : std::string("off")));
+}
 std::string with_widescreen(const std::string &file_text, bool on) { return with_line(file_text, "widescreen", std::string("widescreen = ") + (on ? "on" : "off")); }
 std::string with_sharp_2d(const std::string &file_text, int sharp) { return with_line(file_text, "sharp2d", std::string("sharp_2d = ") + sharp_2d_word(sharp)); }
 
@@ -339,6 +353,36 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             else bad("vsync is fast, on or off, ignored");
             continue;
         }
+        if (name == "hdr") {
+            const std::string v = squash(value);
+            if (v == "off" || v == "no" || v == "0") config.hdr = 0;
+            else if (v == "on" || v == "yes" || v == "1" || v == "auto") config.hdr = 1;
+            else bad("hdr is off or on, ignored");
+            continue;
+        }
+        if (name == "buttonprompts") {
+            const std::string v = squash(value);
+            if (v == "auto" || v == "automatic") config.button_prompts = 0;
+            else if (v == "original" || v == "game" || v == "ps2") config.button_prompts = 1;
+            else if (v == "playstation" || v == "ps" || v == "psx") config.button_prompts = 2;
+            else if (v == "xbox") config.button_prompts = 3;
+            else if (v == "switch" || v == "nintendo" || v == "nintendoswitch") config.button_prompts = 4;
+            else bad("button_prompts is auto, original, playstation, xbox or switch, ignored");
+            continue;
+        }
+        if (name == "hdrpaperwhite" || name == "hdrpeak") {
+            std::string v = squash(value);
+            if (v.size() > 4 && v.compare(v.size() - 4, 4, "nits") == 0) v.resize(v.size() - 4);
+            const bool paper = name == "hdrpaperwhite";
+            const bool number = !v.empty() && v.size() <= 5 && std::all_of(v.begin(), v.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; });
+            const int nits = number ? std::stoi(v) : -1;
+            if (paper && (v == "windows" || v == "auto" || v == "0")) config.hdr_paper = 0;
+            else if (!paper && (v == "off" || v == "no" || v == "0")) config.hdr_peak = 0;
+            else if (paper && nits >= 40 && nits <= 1000) config.hdr_paper = nits;
+            else if (!paper && nits >= 100 && nits <= 10000) config.hdr_peak = nits;
+            else bad(paper ? "hdr_paper_white is windows or 40 to 1000 (nits), ignored" : "hdr_peak is off or 100 to 10000 (nits), ignored");
+            continue;
+        }
         if (name == "sharp2d") {
             const std::string v = squash(value);
             int found = -1;
@@ -465,6 +509,17 @@ std::string default_file_text() {
         "# graph (the same, over a graph of the time between the last pictures: 0 to 50 ms, with faint lines at 60 and 30 a second).\n"
         "# The quick menu (F1) switches it while you play and writes it here.\n"
         "# show_fps = off\n"
+        "\n# HDR output, on a screen Windows shows in HDR (Settings > Display > Use HDR; Direct3D 12 only): off (the default) or on.\n"
+        "# hdr_paper_white is how bright ordinary white is, in nits: windows (Windows' SDR content brightness, so the picture looks as\n"
+        "# without HDR) or a number from 40 to 1000. hdr_peak raises the brightest parts of the picture (glows, flashes, light) up to this\n"
+        "# many nits, at most the screen's own peak: off, or 100 to 10000. The quick menu (F1) switches all three and writes them here.\n"
+        "# hdr = off\n"
+        "# hdr_paper_white = windows\n"
+        "# hdr_peak = 600\n"
+        "\n# The buttons the game shows in its menus and messages: auto (the default: as the controller in use, PlayStation, Xbox or\n"
+        "# Nintendo Switch, and the game's own with a keyboard or another controller), original (the game's own PlayStation 2 icons),\n"
+        "# playstation, xbox or switch. The quick menu (F1) switches it while you play and writes it here.\n"
+        "# button_prompts = auto\n"
         "\n# Text, icons and menus drawn at the console's own size, when the inner resolution is above 1: soft (plain bilinear, as\n"
         "# before), sharp (the default: each texel keeps its colour, its edges stay smooth) or sharpest. Used when the game starts;\n"
         "# the quick menu (F1) writes it here. PS2_SHARP_2D (0, 1, 2), when it is set, wins over this line.\n"

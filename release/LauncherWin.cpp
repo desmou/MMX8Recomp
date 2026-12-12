@@ -34,7 +34,7 @@ fs::path source, data, user, root, region, previous, log_path, previous_installa
 bool portable, standalone, managed;
 HWND main_window, status, action, log_button, rebuild, choose_disc, check_update;
 HWND window_mode, resolution, frame_rate, aspect_ratio, picture_look, sharp_2d, keys_button, saves_button, rebuild_game;
-HWND vsync, fps_counter, dead_zone;
+HWND vsync, fps_counter, dead_zone, hdr, hdr_paper, hdr_peak, button_prompts;
 HWND change_folder, alternate_disc, automatic_updates;
 HWND display_hint, game_hint, controls_hint;
 HMENU options;
@@ -232,6 +232,8 @@ void write_setting(const fs::path& path, const std::string& text) {
 struct Settings {
     int scale = 1, fps = 0, look = 5, sharp = 1, wide = 0;  // wide: the picture shape, 1 for 16:9
     int sync = 0, counter = 0, zone = 0;                      // VSync (fast, on, off), the FPS counter (off, on, graph), the stick dead zone (%)
+    int hdr = 0, paper = 0, peak = 600;                       // HDR (off, on), its paper white (nits, 0: Windows'), its highlights (nits, 0: not raised)
+    int prompts = 0;                                          // the game's button icons: automatic, original, PlayStation, Xbox, Nintendo Switch
     bool operator==(const Settings&) const = default;
 };
 const char* const look_words[] = {"crisp", "crisp_edges", "soft", "soft_edges", "sharp", "sharp_edges"};
@@ -239,6 +241,9 @@ const char* const sharp_words[] = {"soft", "sharp", "sharpest"};
 const char* const sync_words[] = {"fast", "on", "off"};
 const char* const counter_words[] = {"off", "on", "graph"};
 const int zones[] = {0, 5, 10, 15, 20, 25, 30};
+const int papers[] = {0, 80, 100, 120, 160, 200, 240, 280, 320, 400};  // as the quick menu steps them
+const int peaks[] = {0, 400, 600, 800, 1000, 1500, 2000};
+const char* const prompt_words[] = {"auto", "original", "playstation", "xbox", "switch"};
 
 fs::path keys_file() { return user / L"keys.ini"; }
 fs::path launcher_file() { return user / L"launcher.ini"; }
@@ -312,6 +317,22 @@ Settings parse_settings(const std::string& text) {
     for (int i = 0; i < 3; ++i) if (counter == counter_words[i] || counter == std::to_string(i)) s.counter = i;
     if (!zone.empty() && zone.back() == '%') zone.pop_back();
     if (zone.size() && zone.size() <= 2 && std::all_of(zone.begin(), zone.end(), ::isdigit)) s.zone = std::min(std::stoi(zone), 50);
+    auto hdr = line_value(text, "hdr"), paper = line_value(text, "hdrpaperwhite"), peak = line_value(text, "hdrpeak");
+    if (hdr == "on" || hdr == "1" || hdr == "yes" || hdr == "auto") s.hdr = 1;
+    if (paper.ends_with("nits")) paper.resize(paper.size() - 4);
+    if (paper == "windows" || paper == "auto" || paper == "0") s.paper = 0;
+    else if (paper.size() && paper.size() <= 4 && std::all_of(paper.begin(), paper.end(), ::isdigit) && std::stoi(paper) >= 40 && std::stoi(paper) <= 1000)
+        s.paper = std::stoi(paper);
+    if (peak.ends_with("nits")) peak.resize(peak.size() - 4);
+    if (peak == "off" || peak == "0" || peak == "no") s.peak = 0;
+    else if (peak.size() && peak.size() <= 5 && std::all_of(peak.begin(), peak.end(), ::isdigit) && std::stoi(peak) >= 100 && std::stoi(peak) <= 10000)
+        s.peak = std::stoi(peak);
+    auto prompts = line_value(text, "buttonprompts");
+    for (int i = 0; i < 5; ++i) if (prompts == prompt_words[i]) s.prompts = i;
+    if (prompts == "automatic") s.prompts = 0;
+    if (prompts == "game" || prompts == "ps2") s.prompts = 1;
+    if (prompts == "ps" || prompts == "psx") s.prompts = 2;
+    if (prompts == "nintendo" || prompts == "nintendoswitch") s.prompts = 4;
     return s;
 }
 std::string settings_text(std::string text, const Settings& was, const Settings& now) {
@@ -323,6 +344,11 @@ std::string settings_text(std::string text, const Settings& was, const Settings&
     if (now.sync != was.sync) text = with_line(text, "vsync", std::string("vsync = ") + sync_words[now.sync]);
     if (now.counter != was.counter) text = with_line(text, "showfps", std::string("show_fps = ") + counter_words[now.counter]);
     if (now.zone != was.zone) text = with_line(text, "stickdeadzone", "stick_deadzone = " + std::to_string(now.zone));
+    if (now.hdr != was.hdr) text = with_line(text, "hdr", now.hdr ? "hdr = on" : "hdr = off");
+    if (now.paper != was.paper)
+        text = with_line(text, "hdrpaperwhite", "hdr_paper_white = " + (now.paper ? std::to_string(now.paper) : std::string("windows")));
+    if (now.peak != was.peak) text = with_line(text, "hdrpeak", "hdr_peak = " + (now.peak ? std::to_string(now.peak) : std::string("off")));
+    if (now.prompts != was.prompts) text = with_line(text, "buttonprompts", std::string("button_prompts = ") + prompt_words[now.prompts]);
     return text;
 }
 // A first start picks the resolution that fills this PC's screen, and made pictures only on a screen that refreshes
@@ -493,6 +519,13 @@ int managed_play(const std::vector<std::wstring>& args) {
             for (int n = 0; n < 3; ++n) if (word(arg, 14) == counter_words[n]) { settings.counter = n; known = true; }
         } else if (arg.starts_with(L"--stick-deadzone=")) {
             for (int z : zones) if (word(arg, 17) == std::to_string(z)) { settings.zone = z; known = true; }
+        } else if (arg == L"--hdr=off" || arg == L"--hdr=on") { settings.hdr = arg == L"--hdr=on"; known = true; }
+        else if (arg.starts_with(L"--hdr-paper-white=")) {
+            for (int n : papers) if (word(arg, 18) == (n ? std::to_string(n) : "windows")) { settings.paper = n; known = true; }
+        } else if (arg.starts_with(L"--hdr-peak=")) {
+            for (int n : peaks) if (word(arg, 11) == (n ? std::to_string(n) : "off")) { settings.peak = n; known = true; }
+        } else if (arg.starts_with(L"--button-prompts=")) {
+            for (int n = 0; n < 5; ++n) if (word(arg, 17) == prompt_words[n]) { settings.prompts = n; known = true; }
         }
         if (!known) throw std::runtime_error("Unsupported Play option. Review your RecompLauncher launch options.");
     }
@@ -542,10 +575,17 @@ void read_settings() {
     SendMessageW(fps_counter, CB_SETCURSEL, index_of(fps_counter, s.counter), 0);
     if (index_of(dead_zone, s.zone) == -1) item(dead_zone, s.zone, (std::to_wstring(s.zone) + L"%").c_str());
     SendMessageW(dead_zone, CB_SETCURSEL, index_of(dead_zone, s.zone), 0);
+    SendMessageW(hdr, CB_SETCURSEL, index_of(hdr, s.hdr), 0);
+    if (index_of(hdr_paper, s.paper) == -1) item(hdr_paper, s.paper, (std::to_wstring(s.paper) + L" nits").c_str());
+    SendMessageW(hdr_paper, CB_SETCURSEL, index_of(hdr_paper, s.paper), 0);
+    if (index_of(hdr_peak, s.peak) == -1) item(hdr_peak, s.peak, (L"Up to " + std::to_wstring(s.peak) + L" nits").c_str());
+    SendMessageW(hdr_peak, CB_SETCURSEL, index_of(hdr_peak, s.peak), 0);
+    SendMessageW(button_prompts, CB_SETCURSEL, index_of(button_prompts, s.prompts), 0);
 }
 void store_settings() {
     Settings s{selected(resolution), selected(frame_rate), selected(picture_look), selected(sharp_2d), selected(aspect_ratio),
-               selected(vsync), selected(fps_counter), selected(dead_zone)};
+               selected(vsync), selected(fps_counter), selected(dead_zone), selected(hdr), selected(hdr_paper), selected(hdr_peak),
+               selected(button_prompts)};
     save_settings(s);
 }
 
@@ -573,14 +613,15 @@ void refresh(const wchar_t* message = nullptr) {
     EnableMenuItem(options, 106, MF_BYCOMMAND | (idle && !current ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(options, 107, MF_BYCOMMAND | (idle && !managed ? MF_ENABLED : MF_GRAYED));
     CheckMenuItem(options, 105, MF_BYCOMMAND | (updates::automatic() ? MF_CHECKED : MF_UNCHECKED));
-    for (auto control : {window_mode, resolution, frame_rate, aspect_ratio, picture_look, sharp_2d, vsync, fps_counter, dead_zone})
+    for (auto control : {window_mode, resolution, frame_rate, aspect_ratio, picture_look, sharp_2d, vsync, fps_counter, dead_zone, hdr, hdr_paper,
+                         hdr_peak, button_prompts})
         EnableWindow(control, idle && !standalone);
     EnableWindow(log_button, !log_path.empty());
     EnableWindow(keys_button, idle && !standalone);
     EnableWindow(saves_button, !standalone);
     SetWindowTextW(display_hint, standalone ? L"Graphics settings unlock after disc setup."
         : L"120 fps and above show pictures made between the game's own 60. Widescreen shows more of each stage at the sides; "
-          L"the status bar, text and menus keep their shape in the middle, and films and menu screens stay 4:3.");
+          L"the status bars move out to the edges, text and menus keep their shape, and films and menu screens stay 4:3.");
     SetWindowTextW(game_hint, standalone ? L"Game settings unlock after disc setup." : L"");
     SetWindowTextW(controls_hint, standalone ? L"Complete disc setup to edit your keys."
                                              : L"During play, press F1 and choose Keys to see or change them.");
@@ -726,8 +767,16 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             item(fps_counter, 0, L"Off");
             item(fps_counter, 1, L"Frame rates");
             item(fps_counter, 2, L"Rates and frame times");
-            view::label(Page::Picture, L"During play, F1 opens the quick menu with the same settings and F2 steps "
-                                       L"through the picture looks.", 376, 330, 548, 60);
+            hdr = view::field(Page::Picture, L"HDR", 124, 312);
+            item(hdr, 0, L"Off");
+            item(hdr, 1, L"On (needs Windows' Use HDR)");
+            hdr_paper = view::field(Page::Picture, L"HDR paper white", 125, 357);
+            item(hdr_paper, 0, L"Windows' SDR brightness");
+            for (int n : papers) if (n) item(hdr_paper, n, (std::to_wstring(n) + L" nits").c_str());
+            hdr_peak = view::field(Page::Picture, L"HDR highlights", 126, 402);
+            item(hdr_peak, 0, L"Not raised");
+            for (int n : peaks) if (n) item(hdr_peak, n, (L"Up to " + std::to_wstring(n) + L" nits").c_str());
+            view::label(Page::Picture, L"During play, F1 opens the quick menu with the same settings.", 376, 446, 548, 28);
 
             view::label(Page::Game,
                         L"The game saves to a PlayStation 2 memory card file. F5 makes a quick save of the "
@@ -744,12 +793,18 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             item(dead_zone, 0, L"The game's own");
             for (int z : zones)
                 if (z) item(dead_zone, z, (std::to_wstring(z) + L"%").c_str());
+            button_prompts = view::field(Page::Controls, L"Button prompts", 127, 222);
+            item(button_prompts, 0, L"Automatic (as your controller)");
+            item(button_prompts, 1, L"The game's own");
+            item(button_prompts, 2, L"PlayStation");
+            item(button_prompts, 3, L"Xbox");
+            item(button_prompts, 4, L"Nintendo Switch");
             view::label(Page::Controls,
                         L"A controller works as soon as it is plugged in. The keys and mouse buttons for each "
                         L"button of the game's controller are lines in keys.ini.",
-                        376, 259, 544, 62);
-            keys_button = view::button(Page::Controls, L"Edit keys…", 108, 375, 331, 240, 44);
-            controls_hint = view::label(Page::Controls, L"", 376, 397, 543, 56);
+                        376, 274, 544, 62);
+            keys_button = view::button(Page::Controls, L"Edit keys…", 108, 375, 344, 240, 44);
+            controls_hint = view::label(Page::Controls, L"", 376, 406, 543, 56);
 
             change_folder = view::button(Page::Build, L"Choose installation folder…", 107, 375, 140, 270, 38);
             alternate_disc = view::button(Page::Build, L"Set up from disc…", 151, 653, 140, 285, 38);
@@ -890,7 +945,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         throw std::runtime_error("Windows could not save the setting to the game folder.");
                 }
                 if (LOWORD(wp) == 111 || LOWORD(wp) == 112 || LOWORD(wp) == 113 || LOWORD(wp) == 117 || LOWORD(wp) == 118 ||
-                    (LOWORD(wp) >= 119 && LOWORD(wp) <= 121)) store_settings();
+                    (LOWORD(wp) >= 119 && LOWORD(wp) <= 121) || (LOWORD(wp) >= 124 && LOWORD(wp) <= 127)) store_settings();
             }
             return 0;
         case WM_APP + 1:

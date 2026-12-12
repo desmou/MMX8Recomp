@@ -1,0 +1,23 @@
+# The button icons of Mega Man X8 (USA), for the button prompts setting (keys.ini button_prompts, quick menu F1).
+# Copied to the game folder as buttons.txt. A line is   icon <hash> <button>   : the hash of the icon's texel indices
+# (PS2_ICON_SURVEY writes them, with a picture of each), then the button it shows: cross, circle, square, triangle,
+# l1, r1, l2, r2, l3, r3, start, select, dpad. The game keeps its textures upside down; the program turns the
+# pictures to match.
+
+# the small icons (20 x 20) of messages and menu footers
+icon 3df4bba4d03b024a dpad
+icon 53c65cb9833ac53c cross
+icon 292d6402709661b2 circle
+icon a6ea733f5ee10a4f start
+# SELECT with its button (28 x 20)
+icon c1179e5032257492 select
+
+# the large icons (24 x 24) of the controls and options pages
+icon f147abc609e388f8 cross
+icon 2977156fc549514e square
+icon 1324c14f033f251e circle
+icon d1811f42685d0bcb triangle
+icon 43f8d9e4737bc868 r1
+icon 9bc9b6b8a991969b r2
+icon 85c766108604a44c l1
+icon da8be5487e026d65 l2

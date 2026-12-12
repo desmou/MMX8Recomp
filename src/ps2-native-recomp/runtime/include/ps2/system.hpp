@@ -46,6 +46,18 @@ struct Options {
     std::atomic<bool> widescreen{false};  // 16:9; the quick menu can switch it while the game runs (generated.hpp, widescreen_on)
     std::atomic<int> fps_counter{0};      // on the screen: 0 nothing, 1 the frame rates, 2 the rates and a graph of frame times (video.hpp)
     std::atomic<int> vsync{0};            // 0 fast, 1 on, 2 off (video.hpp, set_vsync)
+    // HDR output (gpu.cpp, read at every picture): on uses the screen's HDR mode when Windows has it on for the window's screen (Direct3D 12).
+    std::atomic<int> hdr{0};              // 0 off, 1 on
+    std::atomic<int> hdr_paper{0};        // nits of ordinary white; 0: Windows' SDR content brightness for that screen
+    std::atomic<int> hdr_peak{600};       // nits the brightest parts of the picture are raised to (at most the screen's peak); 0: not raised
+    // written by gpu.cpp for the quick menu: 0 off, 1 needs Direct3D 12, 2 the screen is in SDR, 3 failed, 4 shown in HDR; Windows' SDR white (nits, 0 unknown)
+    std::atomic<int> hdr_status{0};
+    std::atomic<int> hdr_windows_white{0};
+    // Button prompts (gs/gpu/buttons.inc, read at every picture): the game's button icons drawn as those of another controller.
+    // 0 automatic (the kind of controller in port 1), 1 the game's own, 2 PlayStation, 3 Xbox, 4 Nintendo Switch
+    std::atomic<int> button_prompts{0};
+    // the kind of controller in port 1, for the automatic prompts (window.cpp): 0 none or another kind, else as above (2, 3, 4)
+    std::atomic<int> pad_family{0};
     unsigned language = 0;  // --language: the console's language the game reads (1 English ... 7 Portuguese); 0 leaves PS2_LANGUAGE in charge
     bool rate_forced = false;
     std::uint64_t max_frames = 0;

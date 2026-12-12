@@ -107,13 +107,13 @@ constexpr const char *kFont[95] = {
     "..... ..... .#... #.#.# ...#. ..... ..... .....",  // ~
 };
 
-constexpr int kEntries = 16;
+constexpr int kEntries = 20;
 constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,       Command::load,     Command::look,     Command::scale,
-                                         Command::fps,      Command::vsync,      Command::counter,  Command::aspect,   Command::sharp_2d,
-                                         Command::overscan, Command::fullscreen, Command::deadzone, Command::keys,     Command::change_keys,
-                                         Command::quit};
+                                         Command::fps,      Command::vsync,      Command::counter,  Command::hdr,      Command::hdr_paper,
+                                         Command::hdr_peak, Command::aspect,     Command::sharp_2d, Command::overscan, Command::fullscreen,
+                                         Command::deadzone, Command::buttons,    Command::keys,     Command::change_keys, Command::quit};
 // the program's key for the same thing, shown dim at the right end of the entry
-constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "", "", "", "", "F11", "", "", "", ""};
+constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "", "", "", "", "", "", "", "F11", "", "", "", "", ""};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
 constexpr int kKeysPageChars = 58;
 
@@ -165,6 +165,22 @@ std::string entry_text(int i, const Values &v, bool quit_armed) {
     }
     case Command::deadzone:
         return std::string("Stick dead zone:  < ") + (v.deadzone ? std::to_string(v.deadzone) + "%" : std::string("the game's own")) + " >";
+    case Command::hdr: {
+        if (!v.hdr) return "HDR:  < off >";
+        static const char *const kWhy[] = {"", "  needs Direct3D 12", "  screen in SDR: turn on Use HDR in Windows", "  not available", "  shown in HDR"};
+        return std::string("HDR:  < on >") + kWhy[v.hdr_status >= 0 && v.hdr_status <= 4 ? v.hdr_status : 0];
+    }
+    case Command::hdr_paper:
+        if (v.hdr_paper > 0) return "HDR paper white:  < " + std::to_string(v.hdr_paper) + " nits >";
+        return std::string("HDR paper white:  < Windows'") + (v.hdr_windows_white > 0 ? " (" + std::to_string(v.hdr_windows_white) + " nits)" : std::string()) + " >";
+    case Command::hdr_peak:
+        return std::string("HDR highlights:  < ") + (v.hdr_peak > 0 ? "up to " + std::to_string(v.hdr_peak) + " nits" : std::string("not raised")) + " >";
+    case Command::buttons: {
+        static const char *const kNames[] = {"automatic", "the game's own", "PlayStation", "Xbox", "Nintendo Switch"};
+        const auto name = [](int n) { return kNames[n >= 0 && n <= 4 ? n : 0]; };
+        if (v.buttons != 0) return std::string("Button prompts:  < ") + name(v.buttons) + " >";
+        return std::string("Button prompts:  < automatic (") + name(v.pad_family >= 2 && v.pad_family <= 4 ? v.pad_family : 1) + ") >";
+    }
     case Command::sharp_2d: {
         static const char *const kNames[] = {"soft", "sharp", "sharpest"};
         const auto name = [](int n) { return kNames[n >= 0 && n <= 2 ? n : 1]; };
@@ -260,7 +276,8 @@ Command Menu::side() const {
     if (page_ == Page::keys) return Command::none;
     const Command c = kCommands[selected_];
     return c == Command::look || c == Command::scale || c == Command::fps || c == Command::aspect || c == Command::sharp_2d || c == Command::overscan ||
-                   c == Command::fullscreen || c == Command::vsync || c == Command::counter || c == Command::deadzone
+                   c == Command::fullscreen || c == Command::vsync || c == Command::counter || c == Command::deadzone || c == Command::hdr ||
+                   c == Command::hdr_paper || c == Command::hdr_peak || c == Command::buttons
                ? c
                : Command::none;
 }

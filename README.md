@@ -1,12 +1,12 @@
 # Mega Man X8 Recomp
 
 [![GitHub stars](https://img.shields.io/github/stars/desmou/MMX8Recomp?style=flat)](https://github.com/desmou/MMX8Recomp)
-[![Windows preview 0.2.0](https://img.shields.io/badge/Windows_preview-v0.2.0-blue)](https://github.com/desmou/MMX8Recomp/releases/tag/v0.2.0)
+[![Windows preview 0.4.0](https://img.shields.io/badge/Windows_preview-v0.4.0-blue)](https://github.com/desmou/MMX8Recomp/releases/tag/v0.4.0)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-**Mega Man X8** for PlayStation 2 runs natively on PC using a copy you build from your own disc, at up to 4K and 240 frames per second, with optional widescreen. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMX8Recomp/releases/download/v0.3.0/Mega-Man-X8-Recomp-Windows-x64.exe) · [0.3.0 release notes](release/notes-0.3.0.md)
+**Mega Man X8** for PlayStation 2 runs natively on PC using a copy you build from your own disc, at up to 4K and 240 frames per second, with optional widescreen and HDR. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMX8Recomp/releases/download/v0.4.0/Mega-Man-X8-Recomp-Windows-x64.exe) · [0.4.0 release notes](release/notes-0.4.0.md)
 
 > **USA PlayStation 2 disc required.** Use an `.iso` image of your own disc, serial `SLUS-20960`. Convert a CHD or CSO copy to ISO first. The launcher contains no game data.
 
@@ -84,6 +84,7 @@ Choose the settings in the launcher's **Graphics** page, or press **F1** during 
 - **Aspect ratio** chooses the console's 4:3 picture or **Widescreen (16:9)**. See [Widescreen](#widescreen) below. The quick menu's **Picture shape** switches it during play.
 - **VSync** sets how pictures wait for the screen. **Fast** shows the newest picture at each refresh, with no tearing and no waiting. **On** makes every picture wait for a refresh. **Off** shows each picture at once, and a tear line can show.
 - **FPS counter** shows two rates in the top left corner: the pictures shown on the screen (amber) and the game's own frames (green). **Rates and frame times** adds a graph of the time between the last pictures, in the same colours, with faint lines at 60 and 30 a second.
+- **HDR** shows the game on an HDR screen. See [HDR](#hdr) below.
 - **Window mode** opens the game in a window or fullscreen. **F11** or **Alt+Enter** switches during play.
 
 On a laptop with two graphics chips, the game asks Windows for the faster one.
@@ -92,15 +93,27 @@ On a laptop with two graphics chips, the game asks Windows for the faster one.
 
 Widescreen is off when you first install. With it on, the game's 3D view is widened so each stage shows more at the sides, and nothing is stretched. It switches without rebuilding the game, so you can turn it on and off at any time.
 
-- The status bar, the message window, character portraits and the pause menus keep their own shape, in the middle of the wider picture.
+- The status bars move out to the sides, each the same distance from its edge of the screen as in 4:3: your life and weapon gauges, the ride armor's gauge and the combo counter on the left; the metal counter, a boss's life gauge and the stage timer on the right.
+- The message window, character portraits and the pause menus keep their own shape, in the middle of the wider picture.
 - Screens with no 3D, such as the title screen and the main menus, and the opening films are shown 4:3 with black bars at the sides.
-- Testing covered the opening, the title screen, the menus and the first stage. Later stages, bosses and the ending have not been checked in widescreen. If a scene looks wrong, switch **Picture shape** back to 4:3 and please report the stage and what you saw.
+- Testing covered the opening, the title screen, the menus, the first stages, a boss, the timed Troia Base stage and a ride armor. Later stages and the ending have not been checked in widescreen. If a scene looks wrong, switch **Picture shape** back to 4:3 and please report the stage and what you saw.
 
 The widened view comes from nemesis2000's widescreen patch in PCSX2's community collection, built into the game as three instructions that switch on and off (`scripts/mmx8-widescreen.txt`).
 
+### HDR
+
+HDR is off when you first install. It needs **Use HDR** turned on for the screen in Windows (**Settings → System → Display**), and the game's Direct3D 12 renderer, which Windows PCs use. The quick menu shows whether the picture is in HDR, and why not when it isn't.
+
+- **HDR paper white** is how bright ordinary white is. **Windows' SDR brightness**, the default, follows the SDR content brightness slider in Windows' HDR settings, so the game matches the rest of the desktop. You can also pick a level from 80 to 400 nits.
+- **HDR highlights** lets the brightest parts of the picture, such as shots, flashes and glows, rise above paper white, up to 600 nits by default and never past your screen's own peak. Colours below about 80% of white stay exactly as in SDR. **Not raised** keeps the SDR picture as it is, shown on the HDR screen.
+
+The PlayStation 2 drew no light brighter than white, so the extra brightness comes from stretching the colours already closest to white. The quick menu and the FPS counter stay at paper white.
+
 ## Controls
 
-A controller works as soon as it is plugged in; its buttons are those of the PlayStation pad in the same places. If a stick drifts, raise **Controls → Stick dead zone** in the launcher, or **Stick dead zone** in the quick menu. The keyboard and mouse stand for the pad's buttons as follows.
+A controller works as soon as it is plugged in; its buttons are those of the PlayStation pad in the same places. If a stick drifts, raise **Controls → Stick dead zone** in the launcher, or **Stick dead zone** in the quick menu.
+
+**Button prompts** chooses the button icons the game shows in its menus and messages: **PlayStation** (Cross, Circle, Square, Triangle), **Xbox** (A, B, X, Y), **Nintendo Switch** (B, A, Y, X, in the same places as the Xbox letters' buttons) or **The game's own**. **Automatic**, the default, follows the controller in port 1 and keeps the game's own icons with a keyboard. The icons are drawn sharply at the game's resolution from Kenney's Input Prompts (CC0). Set it in the launcher's **Controls** page or the quick menu. The keyboard and mouse stand for the pad's buttons as follows.
 
 | PlayStation button | Default keys |
 | --- | --- |
@@ -120,7 +133,7 @@ Press **F1** and choose **Keys** to see or change them during play, or use **Con
 
 ## Known limitations
 
-Testing covered setup from the disc on one Windows 11 PC with an Nvidia card, the standalone and RecompLauncher command paths, the title screen, menus and the opening stage at 4K and 120 frames per second. A complete playthrough, hands-on controller testing, AMD and Intel graphics cards and Windows 10 remain open. Pictures made between the game's own can show brief artefacts around fast-moving objects and at scene changes. A scene the setup's test run did not reach compiles its vector programs the first time it is shown, which can stutter once. Widescreen was checked only in the opening and the first stage. The launcher's in-app update was tested only with a local test release. The launcher is unsigned, so Windows SmartScreen may ask before opening it.
+Testing covered setup from the disc on one Windows 11 PC with an Nvidia card, the standalone and RecompLauncher command paths, the title screen, menus and the opening stage at 4K and 120 frames per second. A complete playthrough, hands-on controller testing, AMD and Intel graphics cards and Windows 10 remain open. Pictures made between the game's own can show brief artefacts around fast-moving objects and at scene changes. A scene the setup's test run did not reach compiles its vector programs the first time it is shown, which can stutter once. Widescreen was checked in the opening stages, a boss, Troia Base and a ride armor. Button prompts were checked in the stage select and options screens; an icon the game shows elsewhere keeps its original look until it is added to `scripts/mmx8-buttons.txt`. HDR was measured on one HDR10 screen with Nvidia graphics, in a window; fullscreen HDR and other screens have not been checked. The launcher's in-app update was tested only with a local test release. The launcher is unsigned, so Windows SmartScreen may ask before opening it.
 
 ## Building from source
 

@@ -292,6 +292,27 @@ const char *pad_kind(SDL_GameController *pad) {
 
 const char *or_unknown(const char *name) { return name ? name : "a controller"; }
 
+// The kind of controller in port 1, for the automatic button prompts (ps2::g_options.pad_family): 2 PlayStation, 3 Xbox, 4 Nintendo
+// Switch, 0 none or another kind (the game's own icons).
+void note_pad_family() {
+    int family = 0;
+    if (SDL_GameController *pad = g_pads[0]) {
+        switch (SDL_GameControllerGetType(pad)) {
+        case SDL_CONTROLLER_TYPE_PS3:
+        case SDL_CONTROLLER_TYPE_PS4:
+        case SDL_CONTROLLER_TYPE_PS5: family = 2; break;
+        case SDL_CONTROLLER_TYPE_XBOX360:
+        case SDL_CONTROLLER_TYPE_XBOXONE: family = 3; break;
+        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO:
+        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: family = 4; break;
+        default: break;
+        }
+    }
+    ps2::g_options.pad_family = family;
+}
+
 // a new controller takes the first free port, the second one plugs in player 2
 void open_pad(int device) {
     const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(device);
@@ -302,6 +323,7 @@ void open_pad(int device) {
             g_pads[port] = SDL_GameControllerOpen(device);
             if (g_pads[port]) std::fprintf(stderr, "[pad] %s (%s) in port %d\n", or_unknown(SDL_GameControllerName(g_pads[port])), pad_kind(g_pads[port]), port + 1);
             else std::fprintf(stderr, "[pad] cannot open controller %d: %s\n", device, SDL_GetError());
+            note_pad_family();
             return;
         }
     std::fprintf(stderr, "[pad] %s is not used: both ports have a controller\n", or_unknown(SDL_GameControllerNameForIndex(device)));
@@ -315,6 +337,7 @@ void close_pad(SDL_JoystickID id) {
         SDL_GameControllerClose(pad);
         pad = nullptr;
     }
+    note_pad_family();
 }
 
 // --- PS2_PAD_SCRIPT: virtual controllers, to test without hardware ---
@@ -526,6 +549,11 @@ void load_keys() {
     if (have) keymap::parse(text, config, problems);
     for (const std::string &p : problems) std::fprintf(stderr, "[keys] %s, %s\n", g_keys_path.c_str(), p.c_str());
     g_keys = config;
+    // the HDR lines take effect at once (the present thread reads them before every picture)
+    ps2::g_options.hdr = g_keys.hdr;
+    ps2::g_options.hdr_paper = g_keys.hdr_paper;
+    ps2::g_options.hdr_peak = g_keys.hdr_peak;
+    ps2::g_options.button_prompts = g_keys.button_prompts;  // read before every picture as well
     if (!g_look_forced && config.look >= 0) g_look = config.look;
     g_keys.look = g_look;
     apply_video_options();
@@ -931,6 +959,13 @@ void menu_paint(bool show_again = true) {
         v.vsync = ps2::g_options.vsync;
         v.counter = ps2::g_options.fps_counter;
         v.deadzone = g_keys.stick_deadzone;
+        v.hdr = ps2::g_options.hdr;
+        v.hdr_status = ps2::g_options.hdr_status;
+        v.hdr_paper = ps2::g_options.hdr_paper;
+        v.hdr_windows_white = ps2::g_options.hdr_windows_white;
+        v.hdr_peak = ps2::g_options.hdr_peak;
+        v.buttons = ps2::g_options.button_prompts;
+        v.pad_family = ps2::g_options.pad_family;
         v.sharp_now = g_sharp_now;
         v.sharp_next = g_sharp_next;
         v.sharp_locked = g_sharp_locked;
@@ -1179,6 +1214,47 @@ void menu_command(quickmenu::Command c, int step) {
         g_keys.stick_deadzone = zone;
         rewrite_keys_file([zone](const std::string &t) { return keymap::with_stick_deadzone(t, zone); }, "stick dead zone");
         std::fprintf(stderr, "[menu] stick dead zone %d%%\n", zone);
+        break;
+    }
+    case Command::hdr: {
+        const bool on = !ps2::g_options.hdr;
+        ps2::g_options.hdr = on;
+        g_keys.hdr = on;
+        rewrite_keys_file([on](const std::string &t) { return keymap::with_hdr(t, on); }, "HDR");
+        std::fprintf(stderr, "[menu] HDR %s\n", on ? "on" : "off");
+        break;
+    }
+    case Command::hdr_paper:
+    case Command::hdr_peak: {
+        // the steps: Windows' paper white (0), then nits; the highlights not raised (0), then nits
+        static const int kPaper[] = {0, 80, 100, 120, 160, 200, 240, 280, 320, 400};
+        static const int kPeak[] = {0, 400, 600, 800, 1000, 1500, 2000};
+        const bool paper = c == Command::hdr_paper;
+        const int *steps = paper ? kPaper : kPeak;
+        const int count = paper ? static_cast<int>(sizeof kPaper / sizeof *kPaper) : static_cast<int>(sizeof kPeak / sizeof *kPeak);
+        const int now = paper ? g_keys.hdr_paper : g_keys.hdr_peak;
+        int at = 0;
+        for (int i = 0; i < count; ++i)
+            if (steps[i] <= now) at = i;
+        const int nits = steps[(at + step + count) % count];
+        if (paper) {
+            g_keys.hdr_paper = nits;
+            ps2::g_options.hdr_paper = nits;
+            rewrite_keys_file([nits](const std::string &t) { return keymap::with_hdr_paper(t, nits); }, "HDR paper white");
+        } else {
+            g_keys.hdr_peak = nits;
+            ps2::g_options.hdr_peak = nits;
+            rewrite_keys_file([nits](const std::string &t) { return keymap::with_hdr_peak(t, nits); }, "HDR highlights");
+        }
+        std::fprintf(stderr, "[menu] HDR %s %d nits\n", paper ? "paper white" : "highlights", nits);
+        break;
+    }
+    case Command::buttons: {
+        const int prompts = (ps2::g_options.button_prompts + step + 5) % 5;
+        ps2::g_options.button_prompts = prompts;
+        g_keys.button_prompts = prompts;
+        rewrite_keys_file([prompts](const std::string &t) { return keymap::with_button_prompts(t, prompts); }, "button prompts");
+        std::fprintf(stderr, "[menu] button prompts %s\n", keymap::button_prompts_word(prompts));
         break;
     }
     case Command::sharp_2d:
@@ -2017,6 +2093,9 @@ bool open_window(bool fullscreen) {
     // the 'vsync' and 'show_fps' lines (the quick menu switches both while the game runs)
     ps2::g_options.vsync = g_keys.vsync;
     ps2::g_options.fps_counter = g_keys.fps_counter;
+    ps2::g_options.hdr = g_keys.hdr;
+    ps2::g_options.hdr_paper = g_keys.hdr_paper;
+    ps2::g_options.hdr_peak = g_keys.hdr_peak;
     if (g_keys.vsync) std::fprintf(stderr, "[video] VSync %s\n", keymap::vsync_word(g_keys.vsync));
     if (g_keys.stick_deadzone) std::fprintf(stderr, "[pad] stick dead zone %d%%\n", g_keys.stick_deadzone);
     Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);

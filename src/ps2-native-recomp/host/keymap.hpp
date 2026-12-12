@@ -41,6 +41,10 @@ struct Config {
     int stick_deadzone = 0;    // percent (0 to 50) of a controller stick's push that counts as no push, before the game's own dead zone
     int fps_counter = 0;       // on the screen: 0 nothing, 1 the frame rates, 2 the rates and a graph of frame times ('show_fps')
     int vsync = 0;             // 0 fast, 1 on, 2 off (ps2/video.hpp, set_vsync)
+    int hdr = 0;               // HDR output: 0 off, 1 on (when Windows shows the window's screen in HDR)
+    int hdr_paper = 0;         // nits of ordinary white in HDR; 0: Windows' SDR content brightness ('hdr_paper_white')
+    int hdr_peak = 600;        // nits the brightest parts are raised to in HDR; 0: not raised ('hdr_peak')
+    int button_prompts = 0;    // the game's button icons: 0 automatic, 1 the game's own, 2 PlayStation, 3 Xbox, 4 Nintendo Switch ('button_prompts')
     std::string pace;          // the picture pace ('30', '60', 'off', ...; ps2/pace.hpp) used at the next start, "" when the file has no 'pace' line
 };
 
@@ -66,6 +70,13 @@ std::string with_fps_counter(const std::string &file_text, int counter);
 std::string with_vsync(const std::string &file_text, int vsync);
 const char *fps_counter_word(int counter);  // "off", "on", "graph"
 const char *vsync_word(int vsync);          // "fast", "on", "off"
+// the 'hdr', 'hdr_paper_white' and 'hdr_peak' lines
+std::string with_hdr(const std::string &file_text, bool on);
+std::string with_hdr_paper(const std::string &file_text, int nits);  // 0 writes "windows"
+std::string with_hdr_peak(const std::string &file_text, int nits);   // 0 writes "off"
+// the 'button_prompts' line
+std::string with_button_prompts(const std::string &file_text, int prompts);
+const char *button_prompts_word(int prompts);  // "auto", "original", "playstation", "xbox", "switch"
 
 const char *action_name(int action);  // the word used in keys.ini
 

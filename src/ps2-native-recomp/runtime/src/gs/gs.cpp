@@ -52,6 +52,15 @@ bool any();  // PS2_TRACE_DRAWS is set: kick() looks at this flag instead of cal
 //   - a shape from the left edge to the right one (a backdrop, a fade, a clear: those are to fill the screen).
 // A frame with no 3D at all (only 2D: the title, a menu screen) is shown 4:3 instead, with bars, as a film is: after kFlatFrames of
 // them in a row, so a dark moment between two scenes does not switch the shape back and forth. PS2_WIDE2D_LOG=1 prints the counts.
+//
+// The status bars of play go to the sides instead, as a widescreen PC game puts them: each keeps the distance from its own edge of the
+// screen that it has in 4:3 (left anchored: x * 3/4; right anchored: the same from the right edge). Which 2D that is comes from the
+// game folder's hud.txt: "hud_page <page> [tbw <width>] [rows <top> <bottom>]" names a texture page the status bars come from, and
+// optionally the buffer width it is read with and the rows of the screen its pieces lie in (for a page the status bars share with
+// the message window); without the file every 2D stays in the middle. A frame is one of play when its first 2D that would be narrowed is a status bar
+// piece (a game's pause menu draws its own panels first, and keeps its status bar pieces in the middle with them). The pieces are put
+// together into elements (pieces that touch, the frame before), and an element whose middle is left of the screen's middle goes
+// left; one in the middle or right of it goes right.
 namespace wide2d {
 constexpr int kFlatFrames = 8;
 constexpr std::uint32_t kMin3d = 8;  // primitives with perspective or a depth test that make a frame one of 3D
@@ -65,6 +74,91 @@ std::uint32_t g_target_blocks[4] = {};                // ... and their size: who
 // the buffer the 3D scene is drawn in: this frame's count of shapes in perspective for each of a few buffers, and last frame's choice
 std::uint32_t g_scene = ~0u, g_scene_fbp[4] = {~0u, ~0u, ~0u, ~0u}, g_scene_count[4] = {};
 
+// The status bars (hud.txt): the page, this frame's state, the pieces drawn this frame and the elements of the frame before.
+namespace hud {
+struct Box { std::int32_t x0, x1, y0, y1; };  // pixels from the buffer's offset
+struct Element { Box box; bool left; };
+struct Rule { std::uint32_t page, tbw; std::int32_t top, bottom; };  // a texture page (TBP), its buffer width (0: any) and the rows of the screen
+std::vector<Rule> g_rules;                   // empty: no hud.txt (or nothing in it)
+int g_frame = -1;                            // this frame: -1 not decided yet, 0 not play (a menu), 1 play
+std::vector<Box> g_pieces;                   // the page's pieces moved this frame
+std::vector<Element> g_elements;             // ... grouped, from the frame before
+std::uint32_t g_moved_left = 0, g_moved_right = 0;
+
+void load() {
+    static bool loaded = false;
+    if (loaded) return;
+    loaded = true;
+    std::string path = ps2::os::env("PS2_HUD_FILE");
+    if (path.empty() && !ps2::g_options.game_dir.empty()) path = ps2::g_options.game_dir + "/hud.txt";
+    std::FILE *f = path.empty() ? nullptr : ps2::os::open(path.c_str(), "rb");
+    if (!f) return;
+    char line[256];
+    while (std::fgets(line, sizeof line, f)) {
+        char word[32] = {}, k1[16] = {}, k2[16] = {};
+        unsigned page = 0, a = 0, b = 0, c = 0;
+        const int n = std::sscanf(line, " %31s %x %15s %u %15s %u %u", word, &page, k1, &a, k2, &b, &c);
+        if (n < 2 || std::string(word) != "hud_page") continue;
+        Rule r{page & 0x3FFFu, 0u, INT32_MIN, INT32_MAX};
+        const std::string w1 = n >= 4 ? k1 : "", w2 = n >= 6 ? k2 : "";
+        if (w1 == "tbw") r.tbw = a;
+        if (w1 == "rows" && n >= 5) r.top = static_cast<std::int32_t>(a), r.bottom = static_cast<std::int32_t>(std::strtoul(k2, nullptr, 10));
+        if (w1 == "tbw" && w2 == "rows" && n >= 7) r.top = static_cast<std::int32_t>(b), r.bottom = static_cast<std::int32_t>(c);
+        if (r.top <= r.bottom) g_rules.push_back(r);
+    }
+    std::fclose(f);
+    for (const Rule &r : g_rules) {
+        char text[96];
+        std::snprintf(text, sizeof text, "texture page %X", r.page);
+        std::string what = text;
+        if (r.tbw) what += " read " + std::to_string(r.tbw * 64) + " wide";
+        if (r.top != INT32_MIN) what += " in rows " + std::to_string(r.top) + " to " + std::to_string(r.bottom);
+        std::fprintf(stderr, "[wide2d] %s: in widescreen the status bars of %s go to the sides\n", path.c_str(), what.c_str());
+    }
+}
+
+// Whether a textured shape of page `tbp` read `tbw` wide, covering rows [top, bottom] (pixels from the buffer's offset), is a status bar piece.
+bool piece(std::uint32_t tbp, std::uint32_t tbw, std::int32_t top, std::int32_t bottom) {
+    for (const Rule &r : g_rules)
+        if (r.page == tbp && (r.tbw == 0 || r.tbw == tbw) && top >= r.top && bottom <= r.bottom) return true;
+    return false;
+}
+
+// The pieces of the frame that ended, grouped: pieces closer than a few pixels make one element.
+void group() {
+    g_elements.clear();
+    const std::size_t n = g_pieces.size();
+    std::vector<int> root(n);
+    for (std::size_t i = 0; i < n; ++i) root[i] = static_cast<int>(i);
+    const auto find = [&](int i) { while (root[i] != i) i = root[i] = root[root[i]]; return i; };
+    constexpr std::int32_t kGap = 4;
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = i + 1; j < n; ++j) {
+            const Box &a = g_pieces[i], &b = g_pieces[j];
+            if (a.x0 <= b.x1 + kGap && b.x0 <= a.x1 + kGap && a.y0 <= b.y1 + kGap && b.y0 <= a.y1 + kGap) root[find(static_cast<int>(i))] = find(static_cast<int>(j));
+        }
+    std::vector<int> slot(n, -1);
+    for (std::size_t i = 0; i < n; ++i) {
+        const int r = find(static_cast<int>(i));
+        if (slot[r] < 0) {
+            slot[r] = static_cast<int>(g_elements.size());
+            g_elements.push_back({g_pieces[i], false});
+        }
+        Box &e = g_elements[slot[r]].box;
+        e = {std::min(e.x0, g_pieces[i].x0), std::max(e.x1, g_pieces[i].x1), std::min(e.y0, g_pieces[i].y0), std::max(e.y1, g_pieces[i].y1)};
+    }
+    g_pieces.clear();
+}
+
+// Left (true) or right: the element of the frame before that this piece lies in (it may have moved a little since), else the piece itself.
+bool goes_left(const Box &b, std::int32_t width) {
+    const std::int32_t cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+    for (const Element &e : g_elements)
+        if (cx >= e.box.x0 - 8 && cx <= e.box.x1 + 8 && cy >= e.box.y0 - 24 && cy <= e.box.y1 + 24) return (e.box.x0 + e.box.x1) / 2 < width / 2;
+    return cx < width / 2;
+}
+}  // namespace hud
+
 void frame_start() {
     static const bool log = std::getenv("PS2_WIDE2D_LOG") != nullptr;
     if (g_watch) {
@@ -77,8 +171,9 @@ void frame_start() {
         if (log && (g_3d || g_2d)) [[unlikely]] {
             static std::uint64_t n = 0;
             if (n++ % 30 == 0)
-                std::fprintf(stderr, "[wide2d] f%llu 3D %u, 2D %u (narrowed %u), copies and backdrops %u: %s\n",
-                             static_cast<unsigned long long>(frame_count()), g_3d, g_2d, g_squeezed, g_other, g_flat ? "4:3 (no 3D)" : "16:9");
+                std::fprintf(stderr, "[wide2d] f%llu 3D %u, 2D %u (narrowed %u, status bars to the left %u, right %u), copies and backdrops %u: %s%s\n",
+                             static_cast<unsigned long long>(frame_count()), g_3d, g_2d, g_squeezed, hud::g_moved_left, hud::g_moved_right, g_other,
+                             g_flat ? "4:3 (no 3D)" : "16:9", hud::g_frame == 0 ? ", a menu" : "");
         }
     } else {
         g_flat_run = 0;
@@ -93,6 +188,11 @@ void frame_start() {
     g_watch = ps2::g_options.widescreen.load(std::memory_order_relaxed) && !ps2::film_playing();
     g_on = g_watch && !g_flat;
     g_3d = g_2d = g_squeezed = g_other = 0;
+    hud::load();
+    if (hud::g_frame == 1) hud::group();
+    else if (hud::g_frame == 0) hud::g_elements.clear(), hud::g_pieces.clear();
+    hud::g_frame = -1;
+    hud::g_moved_left = hud::g_moved_right = 0;
 }
 
 // Looks at one primitive; returns the vertices to draw it with: `out`, made narrower, or the queue's own.
@@ -129,28 +229,48 @@ const Vertex *look(const State &s, std::uint32_t prim, int needed, Vertex *out) 
             why = "a copy";
     bool copy = why != nullptr;
     const std::int32_t ofx = static_cast<std::int32_t>(c.xyoffset & 0xFFFFu);
-    std::int32_t lo = INT32_MAX, hi = INT32_MIN;
+    const std::int32_t ofy = static_cast<std::int32_t>((c.xyoffset >> 32) & 0xFFFFu);
+    std::int32_t lo = INT32_MAX, hi = INT32_MIN, top = INT32_MAX, bottom = INT32_MIN;
     for (int i = 0; i < needed; ++i) {
         lo = std::min(lo, static_cast<std::int32_t>(s.queue[i].x) - ofx);
         hi = std::max(hi, static_cast<std::int32_t>(s.queue[i].x) - ofx);
+        top = std::min(top, static_cast<std::int32_t>(s.queue[i].y) - ofy);
+        bottom = std::max(bottom, static_cast<std::int32_t>(s.queue[i].y) - ofy);
     }
     const std::int32_t w16 = static_cast<std::int32_t>(width) * 16;
     if (!copy && lo <= 2 * 16 && hi >= w16 - 2 * 16) why = "edge to edge";
     // PS2_WIDE2D_FRAME=<n>: every 2D shape of frames n and n+1, and what became of it
     static const std::uint64_t log_frame = std::strtoull(ps2::os::env("PS2_WIDE2D_FRAME").c_str(), nullptr, 10);
-    if (log_frame && frame_count() >= log_frame && frame_count() < log_frame + 2) [[unlikely]]
-        std::fprintf(stderr, "[wide2d] f%llu %s: prim %u x %d-%d fbp %X fbw %u tbp %X attr %llX path %d scene %X\n", static_cast<unsigned long long>(frame_count()),
-                     why ? why : g_on ? "narrowed" : "left (4:3 picture)", prim, lo / 16, hi / 16, fbp, fbw, tbp, static_cast<unsigned long long>(attr), trace::g_path, g_scene);
+    if (log_frame && frame_count() >= log_frame && frame_count() < log_frame + 2) [[unlikely]] {
+        std::uint32_t u0 = ~0u, u1 = 0, v0 = ~0u, v1 = 0;
+        for (int i = 0; i < needed; ++i)
+            u0 = std::min(u0, s.queue[i].u), u1 = std::max(u1, s.queue[i].u), v0 = std::min(v0, s.queue[i].v), v1 = std::max(v1, s.queue[i].v);
+        std::fprintf(stderr, "[wide2d] f%llu %s: prim %u x %d-%d y %d-%d uv %u-%u,%u-%u fbp %X fbw %u tbp %X cbp %X psm %u tbw %u cpsm %u csa %u attr %llX path %d scene %X\n", static_cast<unsigned long long>(frame_count()),
+                     why ? why : g_on ? "narrowed" : "left (4:3 picture)", prim, lo / 16, hi / 16, top / 16, bottom / 16, u0 / 16, u1 / 16, v0 / 16, v1 / 16, fbp, fbw, tbp,
+                     static_cast<unsigned>((c.tex0 >> 37) & 0x3FFFu), static_cast<unsigned>((c.tex0 >> 20) & 0x3Fu), static_cast<unsigned>((c.tex0 >> 14) & 0x3Fu),
+                     static_cast<unsigned>((c.tex0 >> 51) & 0xFu), static_cast<unsigned>((c.tex0 >> 56) & 0x1Fu), static_cast<unsigned long long>(attr), trace::g_path, g_scene);
+    }
     if (why) {
         ++g_other;
         return s.queue;
     }
     if (!g_on) return s.queue;
     ++g_squeezed;
-    const std::int32_t middle = ofx + w16 / 2;
+    // the status bars: left or right anchored in a frame of play (hud.txt)
+    const bool hud_piece = textured && !hud::g_rules.empty() && hud::piece(tbp, static_cast<std::uint32_t>(c.tex0 >> 14) & 0x3Fu, top / 16, bottom / 16);
+    if (hud::g_frame < 0) hud::g_frame = hud_piece ? 1 : 0;
+    int anchor = 0;  // -1 left, 1 right, 0 the middle
+    if (hud_piece && hud::g_frame == 1) {
+        const hud::Box box{lo / 16, hi / 16, top / 16, bottom / 16};
+        if (hud::g_pieces.size() < 1024) hud::g_pieces.push_back(box);
+        anchor = hud::goes_left(box, static_cast<std::int32_t>(width)) ? -1 : 1;
+        ++(anchor < 0 ? hud::g_moved_left : hud::g_moved_right);
+    }
+    // from the middle, the left edge or the right edge, a quarter closer to it
+    const std::int32_t fixed = anchor < 0 ? ofx : anchor > 0 ? ofx + w16 : ofx + w16 / 2;
     for (int i = 0; i < needed; ++i) {
         out[i] = s.queue[i];
-        out[i].x = static_cast<std::uint32_t>(middle + (static_cast<std::int32_t>(s.queue[i].x) - middle) * 3 / 4);
+        out[i].x = static_cast<std::uint32_t>(fixed + (static_cast<std::int32_t>(s.queue[i].x) - fixed) * 3 / 4);
     }
     return out;
 }
@@ -612,6 +732,24 @@ void load_clut(std::uint64_t tex0) {
 
 std::uint8_t *memory() { return g_memory; }
 
+namespace trace {
+// PS2_DUMP_GS=<frame>:<file>: the 4 MB of picture memory as they are when that frame starts, written to the file (a measuring aid).
+void dump_memory_at(std::uint64_t frame) {
+    static const std::string spec = ps2::os::env("PS2_DUMP_GS");
+    if (spec.empty()) return;
+    const std::size_t colon = spec.find(':');
+    if (colon == std::string::npos || std::strtoull(spec.c_str(), nullptr, 10) != frame) return;
+#ifdef PS2_GPU
+    if (gpu_on()) gpu::download(g_memory);
+#endif
+    if (std::FILE *f = ps2::os::open(spec.substr(colon + 1).c_str(), "wb")) {
+        std::fwrite(g_memory, 1, kMemorySize, f);
+        std::fclose(f);
+        std::fprintf(stderr, "[gs] picture memory of frame %llu written to %s\n", static_cast<unsigned long long>(frame), spec.substr(colon + 1).c_str());
+    }
+}
+}  // namespace trace
+
 void swizzle_tables(std::vector<std::uint32_t> &out) {
     out.clear();
     for (auto &row : g_off32) out.insert(out.end(), std::begin(row), std::end(row));
@@ -841,8 +979,11 @@ void offset_set(int ctx, std::uint64_t value) {
                  g_path, static_cast<double>(value & 0xFFFFu) / 16.0, static_cast<double>((value >> 32) & 0xFFFFu) / 16.0);
 }
 
+void dump_memory_at(std::uint64_t frame);  // PS2_DUMP_GS (below)
+
 void frame_start(std::uint64_t frame) {
     wide2d::frame_start();
+    dump_memory_at(frame);
     if (spec()) flush();
     g_frame = frame;
     g_number = 0;

@@ -20,7 +20,11 @@ enum class Command {
     aspect,        // the picture shape, 4:3 or 16:9 (switched while the game runs)
     vsync,         // how pictures wait for the screen: fast, on, off
     counter,       // the frame counter on the screen: off, on, with a graph
-    deadzone       // the controller sticks' dead zone
+    deadzone,      // the controller sticks' dead zone
+    hdr,           // HDR output on or off
+    hdr_paper,     // HDR: how bright ordinary white is
+    hdr_peak,      // HDR: how bright the brightest parts may be
+    buttons        // the button icons the game shows: automatic, the game's own, PlayStation, Xbox, Nintendo Switch
 };
 
 // What the entries show; the window fills it in before each drawing.
@@ -34,6 +38,13 @@ struct Values {
     int vsync = 0;            // 0 fast, 1 on, 2 off
     int counter = 0;          // 0 off, 1 the rates, 2 the rates and a graph
     int deadzone = 0;         // percent
+    int hdr = 0;              // HDR output asked for
+    int hdr_status = 0;       // 0 off, 1 needs Direct3D 12, 2 the screen is in SDR, 3 failed, 4 shown in HDR (ps2::g_options.hdr_status)
+    int hdr_paper = 0;        // nits; 0: Windows'
+    int hdr_windows_white = 0;  // nits of Windows' SDR content brightness, 0 when not known
+    int hdr_peak = 600;       // nits; 0: not raised
+    int buttons = 0;          // 0 automatic, 1 the game's own, 2 PlayStation, 3 Xbox, 4 Nintendo Switch
+    int pad_family = 0;       // the controller in port 1 for automatic: 0 another kind or none, else as above
     int sharp_now = 1, sharp_next = 1;  // the 2D art filter (0 soft, 1 sharp, 2 sharpest): this run's, and keys.ini's for the next start
     bool sharp_locked = false;  // PS2_SHARP_2D is set
     int overscan = 0;           // overscan crop preset (0 off, 1 3%, 2 5%, 3 7%, 4 10%)

@@ -36,6 +36,10 @@ mkdir -p "$game"
 touch "$game/entries.txt"
 sort -u "$here/mmx8-entries.txt" "$game/entries.txt" | tr -d '\r' | grep -v '^$' > "$game/entries.new"
 mv -f "$game/entries.new" "$game/entries.txt"
+# In widescreen the status bars go to the sides of the screen: the game folder's hud.txt says which 2D they are (mmx8-hud.txt).
+tr -d '\r' < "$here/mmx8-hud.txt" > "$game/hud.txt"
+# The button prompts setting draws the game's button icons as another controller's: buttons.txt names them (mmx8-buttons.txt).
+tr -d '\r' < "$here/mmx8-buttons.txt" > "$game/buttons.txt"
 
 say 0.16 "Fetching the graphics and window libraries"
 bash scripts/setup.sh --native-only

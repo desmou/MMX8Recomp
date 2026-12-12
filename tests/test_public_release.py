@@ -154,7 +154,7 @@ class EmbeddedSource(unittest.TestCase):
         for name in ("LLVM.txt", "MinGW-runtime.txt", "Winpthreads.txt"):
             self.assertIn("Notices/" + name, self.payload)
         for name in ("scripts/prepare_windows.ps1", "scripts/build_game.sh", "scripts/mmx8-entries.txt",
-                     "scripts/mmx8-widescreen.txt", "scripts/keys.ini",
+                     "scripts/mmx8-widescreen.txt", "scripts/mmx8-hud.txt", "scripts/keys.ini",
                      "ps2-native-recomp/scripts/port.sh", "ps2-native-recomp/scripts/setup.sh",
                      "ps2-native-recomp/scripts/portable.ps1", "ps2-native-recomp/CMakeLists.txt",
                      "ps2-native-recomp/LICENSE", "LICENSE", "README.md", "THIRD_PARTY.md",
@@ -177,6 +177,30 @@ class EmbeddedSource(unittest.TestCase):
             self.assertRegex(word, r"^[0-9A-F]{8}$")
             self.assertEqual(condition, "widescreen")
         self.assertIn('--toggles "$here/mmx8-widescreen.txt"', (ROOT / "scripts/build_game.sh").read_text(encoding="utf-8"))
+
+    def test_status_bar_page_reaches_the_game_folder(self):
+        lines = [line.split("#")[0].split() for line in (ROOT / "scripts/mmx8-hud.txt").read_text(encoding="ascii").splitlines()]
+        self.assertEqual([fields for fields in lines if fields],
+                         [["hud_page", "3E00"], ["hud_page", "30E0", "tbw", "4"], ["hud_page", "30E0", "rows", "300", "448"]])
+        self.assertIn('"$here/mmx8-hud.txt" > "$game/hud.txt"', (ROOT / "scripts/build_game.sh").read_text(encoding="utf-8"))
+        gs = (ROOT / package.VENDORED / "runtime/src/gs/gs.cpp").read_text(encoding="utf-8")
+        self.assertIn('"/hud.txt"', gs)
+        self.assertIn('"hud_page"', gs)
+
+    def test_button_icons_reach_the_game_folder(self):
+        art = (ROOT / package.VENDORED / "runtime/src/gs/gpu/button_art.inc").read_text(encoding="utf-8")
+        drawn = {(int(style), name) for style, name in re.findall(r'\{([0-9]), "([a-z_0-9]+)"', art)}
+        icons = [line.split("#")[0].split() for line in (ROOT / "scripts/mmx8-buttons.txt").read_text(encoding="ascii").splitlines()]
+        icons = [fields for fields in icons if fields]
+        self.assertTrue(icons)
+        for word, hash_, button in icons:
+            self.assertEqual(word, "icon")
+            self.assertRegex(hash_, r"^[0-9a-f]{16}$")
+            for style in (2, 3, 4):  # PlayStation, Xbox and Nintendo Switch each have a picture of the button
+                self.assertIn((style, button), drawn)
+        self.assertEqual(len({fields[1] for fields in icons}), len(icons))
+        self.assertIn('"$here/mmx8-buttons.txt" > "$game/buttons.txt"', (ROOT / "scripts/build_game.sh").read_text(encoding="utf-8"))
+        self.assertIn("Creative Commons Zero", art)
 
     def test_documents_do_not_rename_the_build_folder(self):
         runtime = package.runtime_files(self.source, self.icon)
@@ -240,7 +264,12 @@ class Manifest(unittest.TestCase):
         accepted |= {"--fps-counter=" + word for word in words(self.launcher, "counter_words")}
         zones = re.search(r"const int zones\[\] = \{([0-9, ]+)\};", self.launcher).group(1)
         accepted |= {"--stick-deadzone=" + zone.strip() for zone in zones.split(",")}
-        for option in ("--aspect=4:3", "--aspect=16:9"):
+        accepted |= {"--hdr=off", "--hdr=on"}
+        for name, option, zero in (("papers", "--hdr-paper-white=", "windows"), ("peaks", "--hdr-peak=", "off")):
+            values = re.search(r"const int " + name + r"\[\] = \{([0-9, ]+)\};", self.launcher).group(1)
+            accepted |= {option + (n.strip() if n.strip() != "0" else zero) for n in values.split(",")}
+        accepted |= {"--button-prompts=" + word for word in words(self.launcher, "prompt_words")}
+        for option in ("--aspect=4:3", "--aspect=16:9", "--hdr=off", "--hdr=on"):
             self.assertIn(f'L"{option}"', self.launcher)
         seen = set()
         for setting in self.profile["settings"]:
@@ -251,7 +280,7 @@ class Manifest(unittest.TestCase):
                 seen.update(choice["args"])
         self.assertEqual(seen, accepted)
         for option in ("--windowed", "--fullscreen", "--scale=", "--fps=", "--look=", "--sharp-2d=", "--vsync=",
-                       "--fps-counter=", "--stick-deadzone="):
+                       "--fps-counter=", "--stick-deadzone=", "--hdr-paper-white=", "--hdr-peak=", "--button-prompts="):
             self.assertIn(f'L"{option}', self.launcher)
 
     def test_setting_words_are_the_games(self):
@@ -260,6 +289,9 @@ class Manifest(unittest.TestCase):
                          re.findall(r'"([a-z_]+)"', re.search(r"words\[kLookCount\] = \{([^}]+)\}", keymap)[1]))
         self.assertEqual(words(self.launcher, "sharp_words"),
                          re.findall(r'"([a-z_]+)"', re.search(r"kWords\[\] = \{([^}]+)\}", keymap)[1]))
+        # the button prompts words, in the order of the game's setting (0 automatic ... 4 Nintendo Switch)
+        self.assertEqual(words(self.launcher, "prompt_words"),
+                         re.findall(r'"([a-z_]+)"', re.search(r"button_prompts_word\(int prompts\) \{[^{]*\{([^}]+)\}", keymap)[1]))
         # The template the launcher starts keys.ini from only has names the game reads.
         for line in (ROOT / "scripts/keys.ini").read_text(encoding="utf-8").splitlines():
             if line and line[0] != "#":

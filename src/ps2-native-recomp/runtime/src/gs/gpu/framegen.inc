@@ -852,6 +852,7 @@ void show(const Shot &s) {
         ++g.real;
     }
     wgpuQueueWriteBuffer(g_queue, g_blit_params, 0, words, sizeof words);
+    hdr_poll();
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     wgpuSurfaceGetCurrentTexture(g_surface, &st);
     if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {

@@ -32,7 +32,7 @@ MODES = {"100644": 0o644, "100755": 0o755}
 LAUNCHER = ("LauncherWin.cpp", "LauncherView.cpp", "LauncherView.h", "WindowsBundle.cpp", "WindowsBundle.h",
             "WindowsUpdates.cpp", "WindowsUpdates.h")
 SCRIPTS = ("scripts/prepare_windows.ps1", "scripts/build_game.sh", "scripts/mmx8-entries.txt", "scripts/mmx8-widescreen.txt",
-           "scripts/keys.ini")
+           "scripts/mmx8-hud.txt", "scripts/mmx8-buttons.txt", "scripts/keys.ini")
 # What the build on the player's PC needs from ps2-native-recomp: its build files, the translator, the runtime, the
 # window program, the scripts and the test sources CMakeLists.txt names. Only text of these kinds is taken, so a disc
 # image, anything read from one, a build folder or generated code can never enter the source or the launcher.
