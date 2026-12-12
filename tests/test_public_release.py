@@ -181,11 +181,15 @@ class EmbeddedSource(unittest.TestCase):
     def test_status_bar_page_reaches_the_game_folder(self):
         lines = [line.split("#")[0].split() for line in (ROOT / "scripts/mmx8-hud.txt").read_text(encoding="ascii").splitlines()]
         self.assertEqual([fields for fields in lines if fields],
-                         [["hud_page", "3E00"], ["hud_page", "30E0", "tbw", "4"], ["hud_page", "30E0", "rows", "300", "448"]])
+                         [["hud_page", "3E00"], ["hud_page", "30E0", "tbw", "2", "psm", "20", "rows", "300", "520"],
+                          ["hud_page", "30E0", "tbw", "4", "psm", "19", "rows", "-200", "130", "cols", "-100", "400", "texels", "0", "255", "0", "127"],
+                          ["hud_page", "30E0", "tbw", "8", "psm", "19", "rows", "300", "520"],
+                          ["hud_page", "30E0", "tbw", "8", "psm", "19", "rows", "0", "130", "texels", "0", "255", "0", "59"]])
         self.assertIn('"$here/mmx8-hud.txt" > "$game/hud.txt"', (ROOT / "scripts/build_game.sh").read_text(encoding="utf-8"))
         gs = (ROOT / package.VENDORED / "runtime/src/gs/gs.cpp").read_text(encoding="utf-8")
         self.assertIn('"/hud.txt"', gs)
-        self.assertIn('"hud_page"', gs)
+        for word in ("hud_page", "tbw", "psm", "rows", "cols", "texels"):
+            self.assertIn(f'"{word}"', gs)
 
     def test_button_icons_reach_the_game_folder(self):
         art = (ROOT / package.VENDORED / "runtime/src/gs/gpu/button_art.inc").read_text(encoding="utf-8")

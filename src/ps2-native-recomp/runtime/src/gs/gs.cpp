@@ -55,9 +55,10 @@ bool any();  // PS2_TRACE_DRAWS is set: kick() looks at this flag instead of cal
 //
 // The status bars of play go to the sides instead, as a widescreen PC game puts them: each keeps the distance from its own edge of the
 // screen that it has in 4:3 (left anchored: x * 3/4; right anchored: the same from the right edge). Which 2D that is comes from the
-// game folder's hud.txt: "hud_page <page> [tbw <width>] [rows <top> <bottom>]" names a texture page the status bars come from, and
-// optionally the buffer width it is read with and the rows of the screen its pieces lie in (for a page the status bars share with
-// the message window); without the file every 2D stays in the middle. A frame is one of play when its first 2D that would be narrowed is a status bar
+// game folder's hud.txt: "hud_page <page> [tbw <width>] [psm <format>] [rows <top> <bottom>] [cols <left> <right>] [texels <u0> <u1>
+// <v0> <v1>]" names a texture page the status bars come from, and optionally the buffer width and texel format it is read with, the
+// rows and columns of the 4:3 screen its pieces lie in and the texels they are read from (for a page the status bars share with the message window and other things
+// that stay in the middle); without the file every 2D stays in the middle. A frame is one of play when its first 2D that would be narrowed is a status bar
 // piece (a game's pause menu draws its own panels first, and keeps its status bar pieces in the middle with them). The pieces are put
 // together into elements (pieces that touch, the frame before), and an element whose middle is left of the screen's middle goes
 // left; one in the middle or right of it goes right.
@@ -78,7 +79,8 @@ std::uint32_t g_scene = ~0u, g_scene_fbp[4] = {~0u, ~0u, ~0u, ~0u}, g_scene_coun
 namespace hud {
 struct Box { std::int32_t x0, x1, y0, y1; };  // pixels from the buffer's offset
 struct Element { Box box; bool left; };
-struct Rule { std::uint32_t page, tbw; std::int32_t top, bottom; };  // a texture page (TBP), its buffer width (0: any) and the rows of the screen
+// a texture page (TBP), its buffer width (0: any), its texel format (~0: any), the rows and columns of the screen and the texels it is read from
+struct Rule { std::uint32_t page, tbw, psm; std::int32_t top, bottom, left, right, u0, u1, v0, v1; };
 std::vector<Rule> g_rules;                   // empty: no hud.txt (or nothing in it)
 int g_frame = -1;                            // this frame: -1 not decided yet, 0 not play (a menu), 1 play
 std::vector<Box> g_pieces;                   // the page's pieces moved this frame
@@ -95,16 +97,24 @@ void load() {
     if (!f) return;
     char line[256];
     while (std::fgets(line, sizeof line, f)) {
-        char word[32] = {}, k1[16] = {}, k2[16] = {};
-        unsigned page = 0, a = 0, b = 0, c = 0;
-        const int n = std::sscanf(line, " %31s %x %15s %u %15s %u %u", word, &page, k1, &a, k2, &b, &c);
-        if (n < 2 || std::string(word) != "hud_page") continue;
-        Rule r{page & 0x3FFFu, 0u, INT32_MIN, INT32_MAX};
-        const std::string w1 = n >= 4 ? k1 : "", w2 = n >= 6 ? k2 : "";
-        if (w1 == "tbw") r.tbw = a;
-        if (w1 == "rows" && n >= 5) r.top = static_cast<std::int32_t>(a), r.bottom = static_cast<std::int32_t>(std::strtoul(k2, nullptr, 10));
-        if (w1 == "tbw" && w2 == "rows" && n >= 7) r.top = static_cast<std::int32_t>(b), r.bottom = static_cast<std::int32_t>(c);
-        if (r.top <= r.bottom) g_rules.push_back(r);
+        std::vector<std::string> words;
+        for (char *w = std::strtok(line, " \t\r\n"); w && *w != '#'; w = std::strtok(nullptr, " \t\r\n")) words.emplace_back(w);
+        if (words.size() < 2 || words[0] != "hud_page") continue;
+        Rule r{static_cast<std::uint32_t>(std::strtoul(words[1].c_str(), nullptr, 16)) & 0x3FFFu, 0u, ~0u, INT32_MIN, INT32_MAX, INT32_MIN, INT32_MAX,
+               INT32_MIN, INT32_MAX, INT32_MIN, INT32_MAX};
+        bool ok = true;
+        const auto num = [&](std::size_t i) { return i < words.size() ? static_cast<std::int32_t>(std::strtol(words[i].c_str(), nullptr, 10)) : (ok = false, 0); };
+        for (std::size_t i = 2; i < words.size() && ok;) {
+            const std::string &k = words[i];
+            if (k == "tbw") r.tbw = static_cast<std::uint32_t>(num(i + 1)), i += 2;
+            else if (k == "psm") r.psm = static_cast<std::uint32_t>(num(i + 1)), i += 2;
+            else if (k == "rows") r.top = num(i + 1), r.bottom = num(i + 2), i += 3;
+            else if (k == "cols") r.left = num(i + 1), r.right = num(i + 2), i += 3;
+            else if (k == "texels") r.u0 = num(i + 1), r.u1 = num(i + 2), r.v0 = num(i + 3), r.v1 = num(i + 4), i += 5;
+            else ok = false;
+        }
+        if (ok && r.top <= r.bottom && r.left <= r.right && r.u0 <= r.u1 && r.v0 <= r.v1) g_rules.push_back(r);
+        else std::fprintf(stderr, "[wide2d] %s: not understood: hud_page %s\n", path.c_str(), words[1].c_str());
     }
     std::fclose(f);
     for (const Rule &r : g_rules) {
@@ -112,15 +122,21 @@ void load() {
         std::snprintf(text, sizeof text, "texture page %X", r.page);
         std::string what = text;
         if (r.tbw) what += " read " + std::to_string(r.tbw * 64) + " wide";
+        if (r.psm != ~0u) what += " in format " + std::to_string(r.psm);
         if (r.top != INT32_MIN) what += " in rows " + std::to_string(r.top) + " to " + std::to_string(r.bottom);
+        if (r.left != INT32_MIN) what += " in columns " + std::to_string(r.left) + " to " + std::to_string(r.right);
+        if (r.u0 != INT32_MIN) what += " from texels " + std::to_string(r.u0) + "-" + std::to_string(r.u1) + " x " + std::to_string(r.v0) + "-" + std::to_string(r.v1);
         std::fprintf(stderr, "[wide2d] %s: in widescreen the status bars of %s go to the sides\n", path.c_str(), what.c_str());
     }
 }
 
-// Whether a textured shape of page `tbp` read `tbw` wide, covering rows [top, bottom] (pixels from the buffer's offset), is a status bar piece.
-bool piece(std::uint32_t tbp, std::uint32_t tbw, std::int32_t top, std::int32_t bottom) {
+// Whether a textured shape of page `tbp` read `tbw` wide in format `psm`, covering `box` (pixels from the buffer's offset) and texels
+// [u0, u1] x [v0, v1], is a status bar piece.
+bool piece(std::uint32_t tbp, std::uint32_t tbw, std::uint32_t psm, const Box &box, std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1) {
     for (const Rule &r : g_rules)
-        if (r.page == tbp && (r.tbw == 0 || r.tbw == tbw) && top >= r.top && bottom <= r.bottom) return true;
+        if (r.page == tbp && (r.tbw == 0 || r.tbw == tbw) && (r.psm == ~0u || r.psm == psm) && box.y0 >= r.top && box.y1 <= r.bottom &&
+            box.x0 >= r.left && box.x1 <= r.right && u0 >= r.u0 && u1 <= r.u1 && v0 >= r.v0 && v1 <= r.v1)
+            return true;
     return false;
 }
 
@@ -239,9 +255,21 @@ const Vertex *look(const State &s, std::uint32_t prim, int needed, Vertex *out) 
     }
     const std::int32_t w16 = static_cast<std::int32_t>(width) * 16;
     if (!copy && lo <= 2 * 16 && hi >= w16 - 2 * 16) why = "edge to edge";
-    // PS2_WIDE2D_FRAME=<n>: every 2D shape of frames n and n+1, and what became of it
-    static const std::uint64_t log_frame = std::strtoull(ps2::os::env("PS2_WIDE2D_FRAME").c_str(), nullptr, 10);
-    if (log_frame && frame_count() >= log_frame && frame_count() < log_frame + 2) [[unlikely]] {
+    // PS2_WIDE2D_FRAME=<n>[,<n>...]: every 2D shape of frames n and n+1, and what became of it
+    static const std::vector<std::uint64_t> log_frames = [] {
+        std::vector<std::uint64_t> v;
+        const std::string text = ps2::os::env("PS2_WIDE2D_FRAME");
+        for (const char *p = text.c_str(); *p;) {
+            char *end = nullptr;
+            const std::uint64_t n = std::strtoull(p, &end, 10);
+            if (end == p) break;
+            if (n) v.push_back(n);
+            p = *end ? end + 1 : end;
+        }
+        return v;
+    }();
+    const bool log_this = !log_frames.empty() && std::any_of(log_frames.begin(), log_frames.end(), [](std::uint64_t n) { return frame_count() >= n && frame_count() < n + 2; });
+    if (log_this) [[unlikely]] {
         std::uint32_t u0 = ~0u, u1 = 0, v0 = ~0u, v1 = 0;
         for (int i = 0; i < needed; ++i)
             u0 = std::min(u0, s.queue[i].u), u1 = std::max(u1, s.queue[i].u), v0 = std::min(v0, s.queue[i].v), v1 = std::max(v1, s.queue[i].v);
@@ -257,7 +285,16 @@ const Vertex *look(const State &s, std::uint32_t prim, int needed, Vertex *out) 
     if (!g_on) return s.queue;
     ++g_squeezed;
     // the status bars: left or right anchored in a frame of play (hud.txt)
-    const bool hud_piece = textured && !hud::g_rules.empty() && hud::piece(tbp, static_cast<std::uint32_t>(c.tex0 >> 14) & 0x3Fu, top / 16, bottom / 16);
+    bool hud_piece = false;
+    if (textured && !hud::g_rules.empty()) {
+        std::int32_t u0 = INT32_MAX, u1 = INT32_MIN, v0 = INT32_MAX, v1 = INT32_MIN;
+        for (int i = 0; i < needed; ++i) {
+            const auto u = static_cast<std::int32_t>(s.queue[i].u), v = static_cast<std::int32_t>(s.queue[i].v);
+            u0 = std::min(u0, u), u1 = std::max(u1, u), v0 = std::min(v0, v), v1 = std::max(v1, v);
+        }
+        hud_piece = hud::piece(tbp, static_cast<std::uint32_t>(c.tex0 >> 14) & 0x3Fu, static_cast<std::uint32_t>(c.tex0 >> 20) & 0x3Fu,
+                               hud::Box{lo / 16, hi / 16, top / 16, bottom / 16}, u0 / 16, u1 / 16, v0 / 16, v1 / 16);
+    }
     if (hud::g_frame < 0) hud::g_frame = hud_piece ? 1 : 0;
     int anchor = 0;  // -1 left, 1 right, 0 the middle
     if (hud_piece && hud::g_frame == 1) {

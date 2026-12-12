@@ -1,12 +1,12 @@
 # Mega Man X8 Recomp
 
 [![GitHub stars](https://img.shields.io/github/stars/desmou/MMX8Recomp?style=flat)](https://github.com/desmou/MMX8Recomp)
-[![Windows preview 0.4.0](https://img.shields.io/badge/Windows_preview-v0.4.0-blue)](https://github.com/desmou/MMX8Recomp/releases/tag/v0.4.0)
+[![Windows preview 0.4.1](https://img.shields.io/badge/Windows_preview-v0.4.1-blue)](https://github.com/desmou/MMX8Recomp/releases/tag/v0.4.1)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-**Mega Man X8** for PlayStation 2 runs natively on PC using a copy you build from your own disc, at up to 4K and 240 frames per second, with optional widescreen and HDR. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMX8Recomp/releases/download/v0.4.0/Mega-Man-X8-Recomp-Windows-x64.exe) · [0.4.0 release notes](release/notes-0.4.0.md)
+**Mega Man X8** for PlayStation 2 runs natively on PC using a copy you build from your own disc, at up to 4K and 240 frames per second, with optional widescreen and HDR. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMX8Recomp/releases/download/v0.4.1/Mega-Man-X8-Recomp-Windows-x64.exe) · [0.4.1 release notes](release/notes-0.4.1.md)
 
 > **USA PlayStation 2 disc required.** Use an `.iso` image of your own disc, serial `SLUS-20960`. Convert a CHD or CSO copy to ISO first. The launcher contains no game data.
 
@@ -93,10 +93,10 @@ On a laptop with two graphics chips, the game asks Windows for the faster one.
 
 Widescreen is off when you first install. With it on, the game's 3D view is widened so each stage shows more at the sides, and nothing is stretched. It switches without rebuilding the game, so you can turn it on and off at any time.
 
-- The status bars move out to the sides, each the same distance from its edge of the screen as in 4:3: your life and weapon gauges, the ride armor's gauge and the combo counter on the left; the metal counter, a boss's life gauge and the stage timer on the right.
-- The message window, character portraits and the pause menus keep their own shape, in the middle of the wider picture.
+- The status bars move out to the sides, each the same distance from its edge of the screen as in 4:3: your life and weapon gauges, the ride armor's gauge and the combo counter on the left; the metal counter, a boss's life gauge, the stage timer and the loading screen's ACCESS sign on the right. The corner panels of the weapon get screen go to their corners.
+- The message window, character portraits, a boss's name as it is brought in and the menus keep their own shape, in the middle of the wider picture.
 - Screens with no 3D, such as the title screen and the main menus, and the opening films are shown 4:3 with black bars at the sides.
-- Testing covered the opening, the title screen, the menus, the first stages, a boss, the timed Troia Base stage and a ride armor. Later stages and the ending have not been checked in widescreen. If a scene looks wrong, switch **Picture shape** back to 4:3 and please report the stage and what you saw.
+- Testing covered the opening, the title screen, the menus, the first stages, conversations, bosses and their introductions, the weapon get screen, the timed Troia Base stage and a ride armor. Later stages and the ending have not been checked in widescreen. If a scene looks wrong, switch **Picture shape** back to 4:3 and please report the stage and what you saw.
 
 The widened view comes from nemesis2000's widescreen patch in PCSX2's community collection, built into the game as three instructions that switch on and off (`scripts/mmx8-widescreen.txt`).
 
@@ -133,7 +133,7 @@ Press **F1** and choose **Keys** to see or change them during play, or use **Con
 
 ## Known limitations
 
-Testing covered setup from the disc on one Windows 11 PC with an Nvidia card, the standalone and RecompLauncher command paths, the title screen, menus and the opening stage at 4K and 120 frames per second. A complete playthrough, hands-on controller testing, AMD and Intel graphics cards and Windows 10 remain open. Pictures made between the game's own can show brief artefacts around fast-moving objects and at scene changes. A scene the setup's test run did not reach compiles its vector programs the first time it is shown, which can stutter once. Widescreen was checked in the opening stages, a boss, Troia Base and a ride armor. Button prompts were checked in the stage select and options screens; an icon the game shows elsewhere keeps its original look until it is added to `scripts/mmx8-buttons.txt`. HDR was measured on one HDR10 screen with Nvidia graphics, in a window; fullscreen HDR and other screens have not been checked. The launcher's in-app update was tested only with a local test release. The launcher is unsigned, so Windows SmartScreen may ask before opening it.
+Testing covered setup from the disc on one Windows 11 PC with an Nvidia card, the standalone and RecompLauncher command paths, the title screen, menus and the opening stage at 4K and 120 frames per second. A complete playthrough, hands-on controller testing, AMD and Intel graphics cards and Windows 10 remain open. Pictures made between the game's own can show brief artefacts around fast-moving objects and at scene changes. A scene the setup's test run did not reach compiles its vector programs the first time it is shown, which can stutter once. Widescreen was checked in the opening stages, conversations, bosses and their introductions, the weapon get screen, Troia Base, a ride armor, the menus and the transporter. Button prompts were checked in the stage select and options screens; an icon the game shows elsewhere keeps its original look until it is added to `scripts/mmx8-buttons.txt`. HDR was measured on one HDR10 screen with Nvidia graphics, in a window; fullscreen HDR and other screens have not been checked. The launcher's in-app update was tested only with a local test release. The launcher is unsigned, so Windows SmartScreen may ask before opening it.
 
 ## Building from source
 

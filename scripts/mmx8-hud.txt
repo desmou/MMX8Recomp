@@ -1,14 +1,23 @@
 # The status bars of Mega Man X8 (USA, SLUS-20960) in widescreen. The setup copies this file to games/mmx8/hud.txt.
 #
-# hud_page <page> [tbw <width>] [rows <top> <bottom>]: a texture page (TBP, hex) the game draws status bars from, optionally only
-# when it is read with that buffer width (in units of 64 texels) and only for pieces within those rows of the 448-line screen. In
-# widescreen each status bar goes to its side of the screen, the same distance from the edge as in 4:3 (one in the middle goes
-# right). A frame counts as play when its first 2D piece is one of these; the pause menu starts with its own panels and stays in
-# the middle, and so do the message window, the portraits and READY.
+# hud_page <page> [tbw <width>] [psm <format>] [rows <top> <bottom>] [cols <left> <right>] [texels <u0> <u1> <v0> <v1>]: a texture
+# page (TBP, hex) the game draws status bars from, optionally only when it is read with that buffer width (in units of 64 texels) and
+# texel format (19: 8 bits a texel, 20: 4 bits), only for pieces within those rows and columns of the 640 x 448 screen (a gauge that
+# slides in starts off it) and only for pieces read from within those texels. In widescreen each status bar goes to its side of the
+# screen, the same distance from the edge as in 4:3 (one in the middle goes right). A frame counts as play when its first 2D piece is
+# one of these; the menus (stage select, the pause menu, the transporter) start with their own panels and stay in the middle.
+#
+# Page 30E0 also holds the message window (its panels and letters 4 bits a texel; its portraits 8 bits a texel, bottom left or top
+# right), the boss's name on the screen that brings the boss in (8 bits a texel read 128 wide, or 4 bits a texel read 512 wide) and
+# the menus' panels (8 bits a texel read 512 wide, like the boss's gauge): those stay in the middle.
 #
 # The player's life and weapon gauges, the combo counter, the metal counter and the timer's panels:
 hud_page 3E00
-# The ride armor's gauge (page 30E0 read 256 wide; the message window reads it 512 wide):
-hud_page 30E0 tbw 4
-# The boss's gauge and the timer's digits, at the bottom of the screen (the message window is at the top):
-hud_page 30E0 rows 300 448
+# The loading sign, ACCESS (4 bits a texel read 128 wide):
+hud_page 30E0 tbw 2 psm 20 rows 300 520
+# The ride armor's gauge (8 bits a texel read 256 wide, top left; it is drawn above the screen while hidden):
+hud_page 30E0 tbw 4 psm 19 rows -200 130 cols -100 400 texels 0 255 0 127
+# The boss's gauge, the timer's digits and the bottom corner panels of the weapon get screen (8 bits a texel read 512 wide):
+hud_page 30E0 tbw 8 psm 19 rows 300 520
+# The top corner panels of the weapon get screen:
+hud_page 30E0 tbw 8 psm 19 rows 0 130 texels 0 255 0 59
