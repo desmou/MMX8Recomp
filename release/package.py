@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Build the standalone Windows launcher and the RecompLauncher ZIP from reviewed source."""
+"""Build the standalone Windows launcher, the RecompLauncher ZIP and the Linux archive from reviewed source."""
 import argparse
+import gzip
 import hashlib
 import io
 import json
@@ -12,6 +13,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.request
 import zipfile
@@ -22,6 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = "release/public-files.sha256"
 APP = "Mega Man X8 Recomp"
 WINDOWS_EXE = "Mega-Man-X8-Recomp-Windows-x64.exe"
+LINUX_DIR = "Mega-Man-X8-Recomp"
+LINUX_LAUNCHER = "mega-man-x8-recomp"
 REPOSITORY = "desmou/MMX8Recomp"
 SERIAL = "SLUS-20960"
 TRANSLATOR = "ps2-native-recomp"
@@ -33,6 +37,9 @@ LAUNCHER = ("LauncherWin.cpp", "LauncherView.cpp", "LauncherView.h", "WindowsBun
             "WindowsUpdates.cpp", "WindowsUpdates.h")
 SCRIPTS = ("scripts/prepare_windows.ps1", "scripts/build_game.sh", "scripts/mmx8-entries.txt", "scripts/mmx8-widescreen.txt",
            "scripts/mmx8-hud.txt", "scripts/mmx8-buttons.txt", "scripts/keys.ini")
+# The Linux setup worker and its disc check, which only the Linux archive carries: the Windows build's folder name
+# (runtime_revision) does not change with them.
+LINUX_SCRIPTS = ("scripts/prepare_linux.sh", "scripts/check_disc.py")
 # What the build on the player's PC needs from ps2-native-recomp: its build files, the translator, the runtime, the
 # window program, the scripts and the test sources CMakeLists.txt names. Only text of these kinds is taken, so a disc
 # image, anything read from one, a build folder or generated code can never enter the source or the launcher.
@@ -52,7 +59,8 @@ PRIVATE_SUFFIXES = {".iso", ".chd", ".cso", ".bin", ".cue", ".img", ".elf", ".ps
                     ".obj", ".zip", ".7z", ".png", ".jpg", ".wav", ".pss", ".afs"}
 # Public files outside src/ that are not .md, .py, .cpp, .h or .txt.
 PUBLIC_NAMES = {"recomplauncher.json", ".github/workflows/community.yml", "scripts/prepare_windows.ps1",
-                "scripts/build_game.sh", "scripts/keys.ini", "release/install_windows.ps1", "tests/windows_install.ps1"}
+                "scripts/build_game.sh", "scripts/keys.ini", "release/install_windows.ps1", "tests/windows_install.ps1",
+                "scripts/prepare_linux.sh", "release/launcher_linux.sh"}
 # The compiler of the launcher itself. The game is compiled on the player's PC with the tools scripts/portable.ps1 names.
 LLVM_MINGW = ("https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-x86_64.zip",
               "4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412")
@@ -360,6 +368,44 @@ def support_payload(source, version, icon):
     return payload, runtime_revision(runtime)
 
 
+def linux_files(source, version, icon):
+    """The Linux archive's files below its top folder, with their modes: the launcher, its icon for the applications
+    menu, and the build's source, the Linux worker and the player's documents under Source."""
+    files = {LINUX_LAUNCHER: (source["release/launcher_linux.sh"], 0o755),
+             "icon.png": (launcher_icon.png(256), 0o644)}
+    runtime = runtime_files(source, icon)
+    runtime.update({name: source[name] for name in LINUX_SCRIPTS})
+    runtime.update(player_documents(source, version))
+    for name, data in runtime.items():
+        files["Source/" + name] = (data, 0o755 if name.endswith(".sh") else 0o644)
+    return files
+
+
+def write_tarball(target, prefix, files):
+    """A gzip tar of `files` (name -> (data, mode)) below `prefix`, the same bytes for the same files."""
+    with open(target, "xb") as raw:
+        with (gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as packed,
+              tarfile.open(fileobj=packed, mode="w", format=tarfile.PAX_FORMAT) as archive):
+            folders = sorted({prefix} | {prefix + "/" + str(parent) for name in files
+                                         for parent in PurePosixPath(name).parents if str(parent) != "."})
+            for folder in folders:
+                item = tarfile.TarInfo(folder)
+                item.type, item.mode, item.mtime = tarfile.DIRTYPE, 0o755, 946684800
+                archive.addfile(item)
+            for name, (data, mode) in sorted(files.items()):
+                item = tarfile.TarInfo(prefix + "/" + name)
+                item.size, item.mode, item.mtime = len(data), mode, 946684800
+                archive.addfile(item, io.BytesIO(data))
+    with tarfile.open(target) as archive:
+        members = {m.name: m for m in archive.getmembers() if m.isfile()}
+        if sorted(members) != sorted(prefix + "/" + name for name in files):
+            raise ValueError("Archive contents differ from the approved file list")
+        for name, (data, mode) in files.items():
+            member = members[prefix + "/" + name]
+            if archive.extractfile(member).read() != data or member.mode != mode:
+                raise ValueError(f"Archive verification failed: {name}")
+
+
 def windows_launcher(source, work, compiler, build, version, feed, key, cache, artwork=None):
     cc = compiler or shutil.which("x86_64-w64-mingw32-clang++")
     if not cc:
@@ -446,6 +492,8 @@ def main():
                         help="embed icon.png, backdrop.jpg and title-logo.png from this directory")
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     parser.add_argument("--check", action="store_true", help="verify reviewed source without building")
+    parser.add_argument("--linux-only", action="store_true",
+                        help="write only the Linux archive, which needs no compiler on the packaging machine")
     parser.add_argument("--write-manifest", action="store_true",
                         help="maintainers: after reviewing a change, write the runtime's folder name into "
                              "recomplauncher.json and every file's digest into " + MANIFEST)
@@ -485,6 +533,8 @@ def main():
     if args.check:
         print(f"Verified {len(source)} public source files ({version})")
         return
+    if args.linux_only and (args.fetch_windows_tools or args.windows_cxx):
+        parser.error("--linux-only builds no Windows launcher")
     if args.fetch_windows_tools and (os.name != "nt" or args.windows_cxx):
         parser.error("--fetch-windows-tools takes the place of --windows-cxx on Windows")
     out = args.output.resolve()
@@ -498,15 +548,21 @@ def main():
             args.windows_cxx = fetch_windows_tools(args.tool_cache, work / "toolchain")
         result = work / "artifacts"
         result.mkdir()
-        # LLVM-MinGW selects the target from the invoked name.
-        compiler = args.windows_cxx.absolute() if args.windows_cxx else None
-        update_tools.sdk(args.update_tools, update_tools.WIN_SDK, download=True)
-        binary = windows_launcher(source, work, compiler, build, display, feed, key, args.update_tools, artwork)
-        (result / WINDOWS_EXE).write_bytes(binary)
-        catalog_zip = f"Mega-Man-X8-Recomp-v{display}-Windows-x64.zip"
-        write_archive(result / catalog_zip, "", {WINDOWS_EXE: binary, "recomplauncher.json": source["recomplauncher.json"]})
+        written = []
+        if not args.linux_only:
+            # LLVM-MinGW selects the target from the invoked name.
+            compiler = args.windows_cxx.absolute() if args.windows_cxx else None
+            update_tools.sdk(args.update_tools, update_tools.WIN_SDK, download=True)
+            binary = windows_launcher(source, work, compiler, build, display, feed, key, args.update_tools, artwork)
+            (result / WINDOWS_EXE).write_bytes(binary)
+            catalog_zip = f"Mega-Man-X8-Recomp-v{display}-Windows-x64.zip"
+            write_archive(result / catalog_zip, "", {WINDOWS_EXE: binary, "recomplauncher.json": source["recomplauncher.json"]})
+            written += [WINDOWS_EXE, catalog_zip]
+        linux_tar = f"Mega-Man-X8-Recomp-v{display}-Linux-x64.tar.gz"
+        write_tarball(result / linux_tar, LINUX_DIR, linux_files(source, display, icon))
+        written.append(linux_tar)
         (result / "SHA256SUMS").write_bytes(
-            f"{sha(binary)}  {WINDOWS_EXE}\n{sha((result / catalog_zip).read_bytes())}  {catalog_zip}\n".encode("ascii"))
+            "".join(f"{sha((result / name).read_bytes())}  {name}\n" for name in written).encode("ascii"))
         result.rename(destination)
     print(destination)
 

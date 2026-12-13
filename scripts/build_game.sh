@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds Mega Man X8 (USA) in one private copy of ps2-native-recomp. prepare_windows.ps1 runs it with the portable tools
-# on the PATH and the disc image already placed at games/mmx8/disc.iso.
+# on the PATH, prepare_linux.sh with the system's own; both place the disc image at games/mmx8/disc.iso first.
 #
 #   build_game.sh <tree> [--no-explore]
 #
@@ -23,7 +23,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 cd "$tree"
 name=mmx8
 game="games/$name"
-runner="build/native-$name/ps2run.exe"
+runner="build/native-$name/ps2run"
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) runner="$runner.exe" ;; esac
 
 say() { echo "progress $1 $2"; }
 
