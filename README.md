@@ -78,6 +78,8 @@ Setup checks the disc as on Windows, lists any missing package with the command 
 
 Settings are changed in the quick menu (**F1**) or in `keys.ini`; the first start picks the resolution that fills the screen. `--fullscreen` opens the game fullscreen, and the Windows launcher's setting arguments, such as `--scale=4`, `--fps=120` or `--aspect=16:9`, are kept in `keys.ini`. To update, unpack the new archive and start it: it builds the game again from the disc image the earlier installation kept, and keeps your saves. HDR is not available on Linux.
 
+The archive also carries `recomplauncher.json`, so RecompLauncher on Linux can set the game up and start it with the same disc check, using its own data folder. RecompLauncher's catalog lists the game for Windows only for now, and the Linux archive has not been tried in RecompLauncher itself.
+
 The Linux version was tested on Ubuntu 24.04 under WSL2: setup from the disc, the opening, the menus and the first stage. WSL2 offers the game only CPU rendering (llvmpipe), which is too slow to play, so a native Linux PC with a Vulkan graphics driver is needed to play; speed, controllers and other distributions have not been checked there yet.
 
 ### Updating
@@ -167,7 +169,7 @@ From a tagged source archive or a clean checkout, run the following in the folde
 python release/package.py --fetch-windows-tools
 ```
 
-The packager verifies the pinned compiler download and writes the launcher, the RecompLauncher ZIP, the Linux archive and `SHA256SUMS` under `dist/`. The launcher embeds the translator's source from `src/` and the build scripts only. `python3 release/package.py --linux-only` writes just the Linux archive, on any system, with no compiler.
+The packager verifies the pinned compiler download and writes the launcher, the RecompLauncher ZIP, the Linux archive and `SHA256SUMS` under `dist/`. The launcher embeds the translator's source from `src/` and the build scripts only. `python3 release/package.py --linux-only` writes just the Linux archive, on any system, with no compiler. `python release/check_release.py dist/<release folder>` checks a release before it is uploaded: one package per system, each a valid archive holding the program and `recomplauncher.json` that launchers start, the checksums, the update feed and the catalog file patterns in `release/launcher-catalogs.json` (`--live` also reports what the live catalogs would pick).
 
 The packager also fetches the pinned WinSparkle 0.9.4 SDK and checks its SHA-256. A launcher built this way reads the project's update feed and accepts only releases signed with the project's key (`release/update-public-key.txt`); pass `--public-key ""` to build one that opens the Releases page instead. `python release/update_tools.py sign dist/<release folder>` signs a release with the maintainer's private key and writes the `appcast.xml` that is uploaded with it. The private key never leaves the maintainer's PC.
 

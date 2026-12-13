@@ -23,8 +23,10 @@ fi
 translator="$source_dir/ps2-native-recomp"
 [ -d "$translator" ] || translator="$source_dir/src/ps2-native-recomp"
 
-# Player data: Data beside the launcher for a portable copy, otherwise the XDG data folder. MMX8_DATA wins over both.
-if [ -n "${MMX8_DATA:-}" ]; then data="$MMX8_DATA"
+# Player data: Data beside the launcher for a portable copy, otherwise the XDG data folder. MMX8_DATA wins over both, and
+# RecompLauncher's own data folder (RECOMPLAUNCHER_DATA, its {data}) over everything.
+if [ -n "${RECOMPLAUNCHER_DATA:-}" ]; then data="$RECOMPLAUNCHER_DATA"
+elif [ -n "${MMX8_DATA:-}" ]; then data="$MMX8_DATA"
 elif [ -d "$dir/Data" ]; then data="$dir/Data"
 else data="${XDG_DATA_HOME:-$HOME/.local/share}/$id"
 fi
@@ -50,7 +52,15 @@ EOF
 }
 
 # The installation is named after the build's source, so a new launcher version builds the game again from the kept image.
+# The name is the one recomplauncher.json gives RecompLauncher in prepare.done (release/package.py writes it there), so the
+# Windows and Linux launchers and RecompLauncher all look in the same folder; without that file, a digest of the source.
 runtime_id() {
+  local manifest name
+  for manifest in "$dir/recomplauncher.json" "$source_dir/recomplauncher.json"; do
+    [ -f "$manifest" ] || continue
+    name="$(grep -oE '\{data\}/Installations/[0-9a-f]{16}/' "$manifest" | head -n 1 | cut -d/ -f3)"
+    [ -n "$name" ] && { printf '%s\n' "$name"; return 0; }
+  done
   (cd "$source_dir" && find "$(realpath --relative-to=. "$translator")" scripts -type f ! -path '*/__pycache__/*' -print0 \
      | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
 }
@@ -85,6 +95,37 @@ run_setup() {
   fi
   echo "Setup did not finish. The whole output is in $log" >&2
   return 1
+}
+
+# RecompLauncher's setup step (recomplauncher.json's prepare): it reads the worker's own progress and wrong-input lines, so
+# they go to it unfiltered, with the whole output also in the log. Without --game (the launcher no longer has the image),
+# the build is made again from the image an installation kept.
+managed_prepare() {
+  local image= arg target code=0
+  for arg in "$@"; do
+    case "$arg" in
+      --game=*) image="${arg#--game=}" ;;
+      *) echo "Linux setup: unknown option $arg. Use --prepare-content --game=PATH." >&2; return 2 ;;
+    esac
+  done
+  mkdir -p "$data/logs"
+  local args=()
+  if [ -n "$image" ]; then
+    args=(--image "$(realpath -m "$image")")
+    ! ready "$region" || args+=(--built)
+  elif [ -f "$region/games/mmx8/disc.iso" ]; then
+    rm -f "$region/ready"; args=(--reuse "$region")
+  elif target="$(previous_installation)"; then
+    args=(--reuse "$target")
+  else
+    echo "Linux setup: The disc image this installation kept is gone. Choose your Mega Man X8 (USA) disc image again."
+    return 1
+  fi
+  bash "$source_dir/scripts/prepare_linux.sh" --build-root "$(dirname "$region")" "${args[@]}" 2>&1 | tee "$data/logs/setup.log" \
+    || code=${PIPESTATUS[0]}
+  [ "$code" = 0 ] || return "$code"
+  ready "$region" || { echo "Linux setup: The build finished without a game. The whole output is in $data/logs/setup.log"; return 1; }
+  forget_previous
 }
 
 # Removes installations earlier launcher versions built, once this version's own is ready.
@@ -192,6 +233,7 @@ play() {
   mkdir -p "$data/Memory Cards" "$data/logs"
   first_keys
   local window=--window args=()
+  [ "${RECOMPLAUNCHER_MODE:-}" != bigpicture ] || window=--fullscreen
   for arg in "$@"; do
     case "$arg" in
       --fullscreen) window=--fullscreen ;;
@@ -235,6 +277,9 @@ case "$command" in
     [ "$make_shortcut" = 0 ] || shortcut
     echo "Ready. Start the game from the applications menu, or with: $self"
     ;;
+  # RecompLauncher's commands (recomplauncher.json): the same as the Windows launcher's.
+  --prepare-content) managed_prepare "$@" ;;
+  --play) play "$@" ;;
   play|--*=*|--fullscreen|--window|--windowed)
     [ "$command" = play ] || set -- "$command" "$@"
     play "$@" ;;

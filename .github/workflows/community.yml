@@ -28,6 +28,13 @@ jobs:
           python-version: "3.14.8"
       - run: python release/package.py --check
       - run: python -m unittest discover -s tests -p "test_*.py"
+      # The release as the packager writes it, checked by the files it actually holds: one package per system, each one
+      # a valid archive with the program and recomplauncher.json launchers start, matched by the catalog patterns.
+      - name: Release files
+        shell: bash
+        run: |
+          python release/package.py --fetch-windows-tools --output ci-dist
+          python release/check_release.py ci-dist/*/
 
   linux:
     runs-on: ubuntu-24.04
@@ -42,6 +49,15 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build python3 libsdl2-dev pkg-config curl unzip
       - run: python3 -m unittest discover -s tests -p 'test_*.py'
       - run: bash scripts/prepare_linux.sh --check-tools
+      # The Linux archive alone, unpacked and checked on Linux, where its file modes are what players get.
+      - name: Linux archive
+        run: |
+          python3 release/package.py --linux-only --output ci-dist
+          python3 release/check_release.py ci-dist/*/ --platforms linux-x64
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf ci-dist/*/*-Linux-x64.tar.gz -C "$RUNNER_TEMP/unpacked"
+          "$RUNNER_TEMP"/unpacked/Mega-Man-X8-Recomp/mega-man-x8-recomp help
+          "$RUNNER_TEMP"/unpacked/Mega-Man-X8-Recomp/mega-man-x8-recomp check
       - run: bash src/ps2-native-recomp/scripts/setup.sh --native-only
       - name: Runtime
         working-directory: src/ps2-native-recomp

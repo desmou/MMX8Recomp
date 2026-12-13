@@ -93,6 +93,30 @@ class LinuxWorker(unittest.TestCase):
                 self.assertTrue(lines[-1].startswith("Linux setup: "), f"{name}: {lines}")
                 self.assertFalse(root.exists(), name)
 
+    def test_recomplaunchers_setup_step_hears_why_a_file_is_wrong(self):
+        # RecompLauncher runs the launcher with --prepare-content --game=PATH and RECOMPLAUNCHER_DATA, reads the
+        # wrong-input line and shows the last lines printed.
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "other-game.iso"
+            image.write_bytes(WRONG["other-game.iso"][0])
+            data = Path(tmp) / "recompdata"
+            data.mkdir()
+            result = subprocess.run(["bash", str(ROOT / "release/launcher_linux.sh"), "--prepare-content", f"--game={image}"],
+                                    capture_output=True, text=True, timeout=120,
+                                    env=dict(__import__("os").environ, RECOMPLAUNCHER_DATA=str(data)))
+            lines = result.stdout.strip().splitlines()
+            self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+            self.assertTrue(any(line.startswith("wrong-input game This disc is SLUS_123.45") for line in lines), lines)
+            self.assertTrue(lines[-1].startswith("Linux setup: "), lines)
+            self.assertTrue((data / "logs/setup.log").is_file())
+            self.assertFalse((data / "Installations").exists())
+            # Without the image (the launcher no longer has it) and no installation, it asks for the image again.
+            again = subprocess.run(["bash", str(ROOT / "release/launcher_linux.sh"), "--prepare-content"],
+                                   capture_output=True, text=True, timeout=120,
+                                   env=dict(__import__("os").environ, RECOMPLAUNCHER_DATA=str(data)))
+            self.assertEqual(again.returncode, 1)
+            self.assertIn("Choose your Mega Man X8 (USA) disc image again", again.stdout)
+
 
 class LinuxArchive(unittest.TestCase):
     @classmethod

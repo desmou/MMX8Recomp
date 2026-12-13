@@ -60,7 +60,7 @@ PRIVATE_SUFFIXES = {".iso", ".chd", ".cso", ".bin", ".cue", ".img", ".elf", ".ps
 # Public files outside src/ that are not .md, .py, .cpp, .h or .txt.
 PUBLIC_NAMES = {"recomplauncher.json", ".github/workflows/community.yml", "scripts/prepare_windows.ps1",
                 "scripts/build_game.sh", "scripts/keys.ini", "release/install_windows.ps1", "tests/windows_install.ps1",
-                "scripts/prepare_linux.sh", "release/launcher_linux.sh"}
+                "scripts/prepare_linux.sh", "release/launcher_linux.sh", "release/launcher-catalogs.json"}
 # The compiler of the launcher itself. The game is compiled on the player's PC with the tools scripts/portable.ps1 names.
 LLVM_MINGW = ("https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-x86_64.zip",
               "4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412")
@@ -235,14 +235,17 @@ def player_documents(source, version):
 
 
 def done_paths(revision):
+    # RecompLauncher has one list for every system, so it names only what both launchers leave: the marker each writes
+    # last, after the game's test run, and the disc image the next build is made from.
     region = "{data}/Installations/" + revision[:16] + "/" + SERIAL + "/"
-    return [region + name for name in ("ready", "build/native-mmx8/ps2run.exe", "build/native-mmx8/SDL2.dll", "games/mmx8/disc.iso")]
+    return [region + name for name in ("ready", "games/mmx8/disc.iso")]
 
 
 def check_profile(profile, revision):
     if profile.get("repo") != REPOSITORY:
         raise ValueError(f"recomplauncher.json names another repository than {REPOSITORY}.")
-    if (profile["start"]["program"] != [WINDOWS_EXE] or profile["prepare"]["program"] != [WINDOWS_EXE]
+    # Of these, RecompLauncher runs the first made for the player's system: the EXE on Windows, the script on Linux.
+    if (profile["start"]["program"] != [WINDOWS_EXE, LINUX_LAUNCHER] or profile["prepare"]["program"] != [WINDOWS_EXE, LINUX_LAUNCHER]
             or profile["prepare"]["done"] != done_paths(revision)):
         raise ValueError("Update the RecompLauncher program or preparation paths for this runtime "
                          "(release/package.py --write-manifest).")
@@ -370,15 +373,24 @@ def support_payload(source, version, icon):
 
 def linux_files(source, version, icon):
     """The Linux archive's files below its top folder, with their modes: the launcher, its icon for the applications
-    menu, and the build's source, the Linux worker and the player's documents under Source."""
+    menu, recomplauncher.json for RecompLauncher (as in the Windows ZIP), and the build's source, the Linux worker and
+    the player's documents under Source."""
     files = {LINUX_LAUNCHER: (source["release/launcher_linux.sh"], 0o755),
-             "icon.png": (launcher_icon.png(256), 0o644)}
+             "icon.png": (launcher_icon.png(256), 0o644),
+             "recomplauncher.json": (source["recomplauncher.json"], 0o644)}
     runtime = runtime_files(source, icon)
     runtime.update({name: source[name] for name in LINUX_SCRIPTS})
     runtime.update(player_documents(source, version))
     for name, data in runtime.items():
         files["Source/" + name] = (data, 0o755 if name.endswith(".sh") else 0o644)
     return files
+
+
+def package_names(display):
+    """The catalog packages' names, by system and processor (release/check_release.py and release/launcher-catalogs.json
+    select them by these names)."""
+    return {"windows-x64": f"Mega-Man-X8-Recomp-v{display}-Windows-x64.zip",
+            "linux-x64": f"Mega-Man-X8-Recomp-v{display}-Linux-x64.tar.gz"}
 
 
 def write_tarball(target, prefix, files):
@@ -555,10 +567,10 @@ def main():
             update_tools.sdk(args.update_tools, update_tools.WIN_SDK, download=True)
             binary = windows_launcher(source, work, compiler, build, display, feed, key, args.update_tools, artwork)
             (result / WINDOWS_EXE).write_bytes(binary)
-            catalog_zip = f"Mega-Man-X8-Recomp-v{display}-Windows-x64.zip"
+            catalog_zip = package_names(display)["windows-x64"]
             write_archive(result / catalog_zip, "", {WINDOWS_EXE: binary, "recomplauncher.json": source["recomplauncher.json"]})
             written += [WINDOWS_EXE, catalog_zip]
-        linux_tar = f"Mega-Man-X8-Recomp-v{display}-Linux-x64.tar.gz"
+        linux_tar = package_names(display)["linux-x64"]
         write_tarball(result / linux_tar, LINUX_DIR, linux_files(source, display, icon))
         written.append(linux_tar)
         (result / "SHA256SUMS").write_bytes(

@@ -15,16 +15,14 @@
       "dumps": [{"name": "USA", "size": 2447998976, "crc32": "d2191196"}]
     }
   ],
-  "start": {"program": ["Mega-Man-X8-Recomp-Windows-x64.exe"], "args": ["--play"]},
+  "start": {"program": ["Mega-Man-X8-Recomp-Windows-x64.exe", "mega-man-x8-recomp"], "args": ["--play"]},
   "prepare": {
-    "program": ["Mega-Man-X8-Recomp-Windows-x64.exe"],
+    "program": ["Mega-Man-X8-Recomp-Windows-x64.exe", "mega-man-x8-recomp"],
     "args": ["--prepare-content", "--game={input:game}"],
     "label": "Download build tools and build the game from your disc",
     "keeps_copy": true,
     "done": [
       "{data}/Installations/b8252246fbe09a53/SLUS-20960/ready",
-      "{data}/Installations/b8252246fbe09a53/SLUS-20960/build/native-mmx8/ps2run.exe",
-      "{data}/Installations/b8252246fbe09a53/SLUS-20960/build/native-mmx8/SDL2.dll",
       "{data}/Installations/b8252246fbe09a53/SLUS-20960/games/mmx8/disc.iso"
     ]
   },

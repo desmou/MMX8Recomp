@@ -1,0 +1,21 @@
+{
+  "about": "The catalog entries that pick this project's release files. The live values are kept by each catalog, not by this repository: this file records what the release is checked against (release/check_release.py), and a change here changes no catalog. status: live means the catalog uses the pattern now; planned means the pattern is proposed and not yet in the catalog.",
+  "recomplauncher": {
+    "entry": "mmx8recomp",
+    "catalog": "https://recomplauncher.com/pc-catalog.json",
+    "matching": "assets.<system> is a file name pattern: * any run of characters, ? one, letter case ignored (src-tauri/src/assets.rs wild() in elripalda/RecompLauncher). With no pattern for Linux, the launcher still installs a release file whose name says Linux.",
+    "assets": {
+      "windows-x64": {"pattern": "Mega-Man-X8-Recomp-*-Windows-x64.zip", "status": "live"},
+      "linux-x64": {"pattern": "Mega-Man-X8-Recomp-*-Linux-x64.tar.gz", "status": "planned"}
+    }
+  },
+  "quiver": {
+    "entry": "mega-man-x8-mmx8recomp",
+    "catalog": "https://api.quiverlauncher.com/api/v1/apps/mega-man-x8-mmx8recomp",
+    "matching": "The system and processor come from the file name (packages/api/src/platform.ts inferPlatform() in QuiverLauncher/quiver-launcher); the catalog's maintainer chooses which files of a release players are offered and pins the verified release.",
+    "assets": {
+      "windows-x64": {"status": "live"},
+      "linux-x64": {"status": "planned"}
+    }
+  }
+}

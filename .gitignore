@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 build/
 dist/
+ci-dist/
 *.app/
 *.rvz
 *.RVZ

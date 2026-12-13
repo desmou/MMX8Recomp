@@ -240,15 +240,24 @@ class Manifest(unittest.TestCase):
 
     def test_commands(self):
         self.assertEqual(self.profile["format"], 1)
-        self.assertEqual(self.profile["start"], {"program": [package.WINDOWS_EXE], "args": ["--play"]})
+        # RecompLauncher runs the first program made for the player's system: the EXE on Windows, the script on Linux.
+        self.assertEqual(self.profile["start"], {"program": [package.WINDOWS_EXE, package.LINUX_LAUNCHER], "args": ["--play"]})
         prepare = self.profile["prepare"]
+        self.assertEqual(prepare["program"], [package.WINDOWS_EXE, package.LINUX_LAUNCHER])
         self.assertEqual(prepare["args"], ["--prepare-content", "--game={input:game}"])
         self.assertIs(prepare["keeps_copy"], True)
         for path in prepare["done"]:
             self.assertRegex(path, r"^\{data\}/Installations/[0-9a-f]{16}/SLUS-20960/")
-        # What the launcher's ready() looks for is what RecompLauncher is told to look for.
-        for name in re.findall(r'L"(build/native-mmx8/[^"]+|games/mmx8/disc\.iso)"', self.launcher):
-            self.assertTrue(any(path.endswith("/" + name) for path in prepare["done"]), name)
+        # One list serves both systems, so it names only what both launchers' ready() look for.
+        self.assertEqual([path.split("/SLUS-20960/")[1] for path in prepare["done"]], ["ready", "games/mmx8/disc.iso"])
+        linux = (ROOT / "release/launcher_linux.sh").read_text(encoding="utf-8")
+        for name in ("ready", "games/mmx8/disc.iso"):
+            self.assertIn(name, re.search(r"^ready\(\) \{.*\}$", linux, re.M)[0])
+        self.assertIn('L"games/mmx8/disc.iso"', self.launcher)
+        self.assertIn('region / L"ready"', self.launcher)
+        # The Linux launcher answers RecompLauncher's commands, with the data folder RecompLauncher gives it.
+        for text in ("--prepare-content) managed_prepare", "--play) play", "RECOMPLAUNCHER_DATA", "--game=*)"):
+            self.assertIn(text, linux)
 
     def test_folders_are_the_launchers(self):
         self.assertEqual(self.profile["folders"], {"game": [{"path": "{data}/Installations"}],
