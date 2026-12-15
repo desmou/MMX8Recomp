@@ -107,13 +107,14 @@ constexpr const char *kFont[95] = {
     "..... ..... .#... #.#.# ...#. ..... ..... .....",  // ~
 };
 
-constexpr int kEntries = 20;
-constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,       Command::load,     Command::look,     Command::scale,
-                                         Command::fps,      Command::vsync,      Command::counter,  Command::hdr,      Command::hdr_paper,
-                                         Command::hdr_peak, Command::aspect,     Command::sharp_2d, Command::overscan, Command::fullscreen,
-                                         Command::deadzone, Command::buttons,    Command::keys,     Command::change_keys, Command::quit};
+constexpr int kEntries = 22;
+constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,       Command::load,     Command::look,        Command::scale,
+                                         Command::fps,      Command::vsync,      Command::counter,  Command::hdr,         Command::hdr_paper,
+                                         Command::hdr_peak, Command::aspect,     Command::motion_blur, Command::sharp_2d, Command::overscan,
+                                         Command::fullscreen, Command::deadzone, Command::buttons,  Command::free_camera, Command::keys,
+                                         Command::change_keys, Command::quit};
 // the program's key for the same thing, shown dim at the right end of the entry
-constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "", "", "", "", "", "", "", "F11", "", "", "", "", ""};
+constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "", "", "", "", "", "", "", "", "F11", "", "", "", "", "", ""};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
 constexpr int kKeysPageChars = 58;
 
@@ -150,11 +151,16 @@ std::string entry_text(int i, const Values &v, bool quit_armed) {
     case Command::look: return "Picture look:  < " + v.look + " >";
     case Command::scale: {
         static const char *const kLabels[] = {"1x (480p)", "2x (720p)", "3x (1080p)", "4x (1440p)", "5x (4K)", "6x (4K, extra smooth)"};
-        const char *label = kLabels[std::clamp(v.scale_next, 1, 6) - 1];
+        // a game that draws 224 lines a picture (half of an interlaced TV picture) has half the lines at each step
+        static const char *const kHalfLabels[] = {"1x (240p, the console's)", "2x (480p)", "3x (672 lines)", "4x (720p)", "5x (1080p)", "6x (1344 lines)"};
+        const char *label = (v.half_height ? kHalfLabels : kLabels)[std::clamp(v.scale_next, 1, 6) - 1];
         return std::string("Resolution:  < ") + label + " >";
     }
     case Command::fps: return std::string("Frame rate:  < ") + (v.fps > 0 ? std::to_string(v.fps) + " (made between the game's)" : std::string("the game's own")) + " >";
-    case Command::aspect: return std::string("Picture shape:  < ") + (v.widescreen ? "16:9 (widescreen)" : "4:3 (the console's)") + " >";
+    case Command::aspect:
+        return std::string("Picture shape:  < ") + (!v.widescreen ? "4:3 (the console's)" : v.ultrawide ? "ultrawide (fills the window)" : "16:9 (widescreen)") + " >";
+    case Command::motion_blur: return std::string("Motion blur:  < ") + (v.motion_blur ? "on (the game's)" : "off (sharp motion)") + " >";
+    case Command::free_camera: return std::string("Free camera (experimental):  < ") + (v.free_camera ? "on (right stick)" : "off (the game's)") + " >";
     case Command::vsync: {
         static const char *const kNames[] = {"fast (no tearing, no wait)", "on (waits for the screen)", "off (tearing allowed)"};
         return std::string("VSync:  < ") + kNames[v.vsync >= 0 && v.vsync <= 2 ? v.vsync : 0] + " >";
@@ -275,7 +281,7 @@ Command Menu::choose() {
 Command Menu::side() const {
     if (page_ == Page::keys) return Command::none;
     const Command c = kCommands[selected_];
-    return c == Command::look || c == Command::scale || c == Command::fps || c == Command::aspect || c == Command::sharp_2d || c == Command::overscan ||
+    return c == Command::look || c == Command::scale || c == Command::fps || c == Command::aspect || c == Command::motion_blur || c == Command::free_camera || c == Command::sharp_2d || c == Command::overscan ||
                    c == Command::fullscreen || c == Command::vsync || c == Command::counter || c == Command::deadzone || c == Command::hdr ||
                    c == Command::hdr_paper || c == Command::hdr_peak || c == Command::buttons
                ? c

@@ -786,21 +786,18 @@ void take_pending(Cpu &c) {
 void on_vblank_start() {
     ++g_pace_count.refreshes;
     static const bool trace_film = std::getenv("PS2_TRACE_DISPLAY") != nullptr;
-    // a film is playing while the video decoder is given work: no hold (pace.hpp, kFilmRefreshes), and in widescreen it is shown 4:3
-    if (g_pace.every > 1 || trace_film || g_options.widescreen.load(std::memory_order_relaxed)) [[unlikely]] {
-        const std::uint64_t decoded = ipu::decode_commands(), frame = frame_count();
-        if (decoded != g_pace_decoded) {
-            if (g_pace.every > 1) g_pace.decoder(frame);
-            if (trace_film) std::fprintf(stderr, "[ipu] f%llu %llu decode commands\n", static_cast<unsigned long long>(frame),
-                                         static_cast<unsigned long long>(decoded - g_pace_decoded));
-            // the picture's shape: a film after decoding in two refreshes close together (one still picture now and then is not a
-            // film), and until the decoder has stood for kFilmShapeRefreshes (a 30 a second film decodes every second refresh)
-            if (frame - g_film_decoded_at <= kFilmShapeRefreshes) g_film_shape_until = frame + kFilmShapeRefreshes;
-            g_film_decoded_at = frame;
-        }
-        g_pace_decoded = decoded;
-        set_film_playing(frame < g_film_shape_until);
+    // The audio clock also needs movie activity for 4:3 playback at 30000/1001 fps.
+    const std::uint64_t decoded = ipu::decode_commands(), frame = frame_count();
+    if (decoded != g_pace_decoded) {
+        if (g_pace.every > 1) g_pace.decoder(frame);
+        if (trace_film) std::fprintf(stderr, "[ipu] f%llu %llu decode commands\n", static_cast<unsigned long long>(frame),
+                                     static_cast<unsigned long long>(decoded - g_pace_decoded));
+        // Two close decode refreshes distinguish a movie from an occasional still picture.
+        if (frame - g_film_decoded_at <= kFilmShapeRefreshes) g_film_shape_until = frame + kFilmShapeRefreshes;
+        g_film_decoded_at = frame;
     }
+    g_pace_decoded = decoded;
+    set_film_playing(frame < g_film_shape_until);
     if (g_pace_held) [[unlikely]] pace_release();
     if (!g_vsync_flag) return;
     st32(g_vsync_flag, 1);

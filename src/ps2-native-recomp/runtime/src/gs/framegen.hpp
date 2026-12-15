@@ -1,4 +1,4 @@
-// Added for the Mega Man X8 native build; this file is under the GNU General Public License v3.0 (LICENSE at the project's root).
+// Added for the Mega Man X8 native build; under the MIT License, as the rest of this project (LICENSE).
 #pragma once
 
 // Pictures between the game's pictures (PS2_FPS, the 'fps' line of keys.ini, the quick menu's frame rate).
@@ -40,6 +40,8 @@ struct MotionVertex {
 };
 inline constexpr float kMatched = 1.0f;  // found again: px, py are its place one picture ago
 inline constexpr float kOverlay = 2.0f;  // drawn over everything before it without a depth test (a status bar): no look at the depth buffer
+inline constexpr float kEffect = 4.0f;   // with kOverlay, a mark: something see-through in the scene (a shot, a flash); the made picture
+                                         // keeps it where the new picture has it, pixel by pixel, where it changes what the scene shows
 
 struct Run {
     std::uint32_t first, count;  // vertices
@@ -64,6 +66,9 @@ struct Boundary {
     std::uint64_t shown = 0;        // the serial of the scene the picture now shows: this one's, the one before (a game that draws into a
                                     // buffer of its own and copies it to the screen a picture later), or 0 when unknown
     std::int32_t dx = 0, dy = 0;    // where the scene's buffer lies in the picture (picture pixel = buffer pixel + this)
+    bool steady = false;            // the last two scenes were drawn at the same height (XYOFFSET): a game in field mode that draws every
+                                    // field at the same lines (Galerians: Ash with its steady-lines patch), whose half-height pictures can
+                                    // be moved like whole ones; an interlaced game moves every second field half a line and cannot
 };
 
 extern bool g_record;               // the drawing thread records (set by set_target and the dump switch)
@@ -81,6 +86,7 @@ bool dump_wanted(std::uint64_t frame);
 void add_vertex_slow(const State &s, int slot);
 void add_prim_slow(std::uint32_t prim, int needed);
 void rotate_slow(std::uint32_t prim);
+void placed_slow(const Vertex *q, int needed);
 inline void add_vertex(const State &s, int slot) {
     if (g_record) [[unlikely]] add_vertex_slow(s, slot);
 }
@@ -89,6 +95,12 @@ inline void add_prim(std::uint32_t prim, int needed) {
 }
 inline void rotate(std::uint32_t prim) {
     if (g_record) [[unlikely]] rotate_slow(prim);
+}
+// The shape just added is drawn at `q`, not where the game put it: the 2D of a widescreen picture, made narrower or moved to an edge of the
+// screen (a status bar). The recorded places follow, so the motion picture has the shape where the picture has it. Recorded where the game
+// put it, a status bar moved to the edge was covered there by the scene's motion and shook with it in the made pictures.
+inline void placed(const Vertex *q, int needed) {
+    if (g_record) [[unlikely]] placed_slow(q, needed);
 }
 
 // The drawing thread, at the end of a picture (the kPresent message): closes the recording of the picture, matches it and says what to do.

@@ -1,7 +1,8 @@
 // Button prompts (included by gpu.cpp inside its unnamed namespace): the game's button icons drawn as another controller's.
 //
 // The game folder's buttons.txt names the game's icons: "icon <hash> <button>", the hash (index_hash) of the texel indices of the
-// rectangle a 2D piece reads, which is the same wherever and whenever the game draws that icon. While a style other than the game's
+// rectangle a 2D piece reads, which is the same wherever and whenever the game draws that icon. "<upper>/<lower>" names two buttons one
+// above the other in one rectangle, its upper and lower half (Galerians: Ash draws L2 over L1 as one piece). While a style other than the game's
 // own is chosen (ps2::g_options.button_prompts; automatic follows the controller in port 1), a piece that reads such a rectangle
 // reads a picture of that button instead: Kenney's vector art (button_art.inc) drawn at the inner resolution, fitted into the box of
 // the game's icon, in the decoded-texture buffer (the high-definition path of fetch_at in gs.wgsl). The piece keeps its place,
@@ -268,9 +269,10 @@ void paint(const Art &art, int w, int h, float bx0, float by0, float bx1, float 
 constexpr std::uint32_t kIconWords = 2u << 20;  // room in the decoded-texture buffer for the pictures of the style in use (8 MB)
 
 struct Icon {
-    std::string button;
+    std::string button, lower;  // lower: a second button in the lower half of the rectangle ("l2/l1"), the first in the upper half
     int w = 0, h = 0;
     int box[4] = {0, 0, 0, 0};  // the texels of the game's icon that are not transparent: the box the art fills
+    int box2[4] = {0, 0, 0, 0}; // with a lower button: the upper half's box in box, the lower half's here
     bool measured = false;
     // per way the game lays the texture on the screen (bit 0 mirrored left to right, bit 1 upside down: Mega Man X8 keeps its textures
     // upside down): the decoded-buffer word for fetch_at (offset | level << 28), ~0u when not drawn yet
@@ -327,9 +329,11 @@ void init(std::uint32_t icon_base) {
         char word[16] = {}, button[32] = {};
         unsigned long long hash = 0;
         if (std::sscanf(line, " %15s %llx %31s", word, &hash, button) != 3 || std::string(word) != "icon") continue;
-        if (!find_art(2, button) || g_by_hash.count(hash)) continue;
+        std::string upper = button, lower;
+        if (const std::size_t slash = upper.find('/'); slash != std::string::npos) lower = upper.substr(slash + 1), upper.resize(slash);
+        if (!find_art(2, upper) || (!lower.empty() && !find_art(2, lower)) || g_by_hash.count(hash)) continue;
         g_by_hash[hash] = static_cast<int>(g_icons.size());
-        g_icons.push_back(Icon{button});
+        g_icons.push_back(Icon{upper, lower});
     }
     std::fclose(f);
     if (g_icons.empty()) return;
@@ -361,14 +365,23 @@ void measure(Icon &icon, const std::uint32_t *setup, const int r[4]) {
     std::vector<std::uint8_t> rgba;
     texels_rgba(setup, r, rgba);
     const int w = r[2] - r[0] + 1, h = r[3] - r[1] + 1;
-    int x0 = w, y0 = h, x1 = -1, y1 = -1;
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x)
-            if (rgba[(static_cast<std::size_t>(y) * w + x) * 4 + 3] >= 64) x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x), y1 = std::max(y1, y);
+    // the box of the visible texels in rows [from, to)
+    const auto visible = [&](int from, int to, int box[4]) {
+        int x0 = w, y0 = to, x1 = -1, y1 = -1;
+        for (int y = from; y < to; ++y)
+            for (int x = 0; x < w; ++x)
+                if (rgba[(static_cast<std::size_t>(y) * w + x) * 4 + 3] >= 64) x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x), y1 = std::max(y1, y);
+        if (x1 < x0) x0 = 0, y0 = from, x1 = w - 1, y1 = to - 1;
+        box[0] = x0, box[1] = y0, box[2] = x1 + 1, box[3] = y1 + 1;
+    };
     icon.w = w;
     icon.h = h;
-    if (x1 < x0) x0 = 0, y0 = 0, x1 = w - 1, y1 = h - 1;
-    icon.box[0] = x0, icon.box[1] = y0, icon.box[2] = x1 + 1, icon.box[3] = y1 + 1;
+    if (icon.lower.empty()) {
+        visible(0, h, icon.box);
+    } else {
+        visible(0, h / 2, icon.box);
+        visible(h / 2, h, icon.box2);
+    }
     icon.measured = true;
 }
 
@@ -382,20 +395,29 @@ int log2_up(int v) {
 // bit 1 upside down), drawn on first use; ~0u if there is no room.
 std::uint32_t image(Icon &icon, int turn) {
     if (icon.image[turn] != ~0u || icon.failed[turn]) return icon.image[turn];
-    const Art *art = find_art(g_style, icon.button);
+    const Art *art = find_art(g_style, icon.button), *art2 = icon.lower.empty() ? nullptr : find_art(g_style, icon.lower);
     const int level = g_level, w = icon.w << level, h = icon.h << level, pitch = 1 << (log2_up(icon.w) + level);
     const std::uint32_t words = static_cast<std::uint32_t>(pitch) * static_cast<std::uint32_t>(h);
-    if (!art || g_icon_used + words > kIconWords) {
+    if (!art || (!icon.lower.empty() && !art2) || g_icon_used + words > kIconWords) {
         icon.failed[turn] = true;
         return ~0u;
     }
     // drawn as the screen shows it (the box turned the same way), then turned into the texture's own order
     const float k = static_cast<float>(1 << level);
     const bool mirror = turn & 1, upside_down = turn & 2;
-    const float x0 = (mirror ? icon.w - icon.box[2] : icon.box[0]) * k, x1 = (mirror ? icon.w - icon.box[0] : icon.box[2]) * k;
-    const float y0 = (upside_down ? icon.h - icon.box[3] : icon.box[1]) * k, y1 = (upside_down ? icon.h - icon.box[1] : icon.box[3]) * k;
+    const auto draw = [&](const Art &a, const int box[4], std::vector<std::uint32_t> &out) {
+        const float x0 = (mirror ? icon.w - box[2] : box[0]) * k, x1 = (mirror ? icon.w - box[0] : box[2]) * k;
+        const float y0 = (upside_down ? icon.h - box[3] : box[1]) * k, y1 = (upside_down ? icon.h - box[1] : box[3]) * k;
+        paint(a, w, h, x0, y0, x1, y1, 1 << level, out);
+    };
     std::vector<std::uint32_t> picture, rows(words, 0u);
-    paint(*art, w, h, x0, y0, x1, y1, 1 << level, picture);
+    draw(*art, icon.box, picture);
+    if (art2) {  // the lower button, in its own half: where the two pictures meet, the more opaque one
+        std::vector<std::uint32_t> second;
+        draw(*art2, icon.box2, second);
+        for (std::size_t i = 0; i < picture.size(); ++i)
+            if ((second[i] >> 24) > (picture[i] >> 24)) picture[i] = second[i];
+    }
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x)
             rows[static_cast<std::size_t>(y) * pitch + x] = picture[static_cast<std::size_t>(upside_down ? h - 1 - y : y) * w + (mirror ? w - 1 - x : x)];

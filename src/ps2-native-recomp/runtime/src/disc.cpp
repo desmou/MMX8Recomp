@@ -6,6 +6,7 @@
 #include "load_stats.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -21,6 +22,14 @@ std::FILE *g_file = nullptr;
 Reader g_reader;
 Probe g_probe;
 std::uint64_t g_size = 0;
+std::uint32_t g_media_type = 0x14;
+// The game folder's disc.txt (load_settings): "disc_type cd" or "disc_type dvd" fixes what sceCdGetDiskType answers (0: by the image);
+// "exact_30_films" times the films that say they run at 30.000 pictures a second by that (g_movies).
+std::uint32_t g_forced_type = 0;
+bool g_scan_films = false;
+struct MovieExtent { std::uint32_t sector, sectors; bool exact_30; };
+std::vector<MovieExtent> g_movies;
+std::atomic<bool> g_movie_exact_30{false};
 std::uint32_t g_layer1 = 0;
 std::map<std::string, Entry> g_index;
 // A two-layer disc has a file system on each layer, often with the same paths in both. The plain search (cdvdman's sceCdSearchFile,
@@ -108,6 +117,23 @@ void index_layer(std::uint32_t pvd_sector, std::uint32_t base) {
 
 void self_check();
 
+// exact_30_films: each film (.PSS) of layer 0 with its sectors and whether its MPEG sequence header gives 30.000 pictures a second
+// (frame_rate_code 5) rather than 29.97, so that read() can tell which one is streaming. Contra: Shattered Soldier's opening and endings
+// step their PTS by 3,000 ticks, its bonus film by 3,003. Read from the image itself, so a rebuilt ISO may place them anywhere.
+void scan_films() {
+    g_movies.clear();
+    for (const auto &[path, entry] : g_index) {
+        if (!path.ends_with(".PSS") || entry.size < kSector) continue;
+        std::uint8_t first[kSector]{};
+        if (!read(entry.sector, 1, first)) continue;
+        for (unsigned i = 0; i + 8 <= kSector; ++i) {
+            if (std::memcmp(first + i, "\0\0\1\xb3", 4) != 0) continue;
+            g_movies.push_back({entry.sector, 1u + (entry.size - 1u) / kSector, (first[i + 7] & 15u) == 5u});
+            break;
+        }
+    }
+}
+
 }
 
 bool open(const std::string &path) {
@@ -154,10 +180,16 @@ bool open(const std::string &name, std::uint64_t size, Reader reader, Probe prob
     g_layer1 = 0;  // a second image without a second layer must not keep the first one's
     g_index.clear();
     g_index1.clear();
+    g_movies.clear();
+    g_movie_exact_30 = false;
     g_indexed = false;
     index_layer(16, 0);
     std::uint8_t pvd[kSector];
     read(16, 1, pvd);
+    // A CD keeps the XA signature in the ISO9660 application-use field after its raw sectors are cut to 2048 bytes; an ISO rebuilt
+    // from one may not have it (the game folder's disc.txt can then say disc_type cd)
+    g_media_type = g_forced_type ? g_forced_type : std::memcmp(pvd + 1024, "CD-XA001", 8) == 0 ? 0x12 : 0x14;
+    if (g_scan_films) scan_films();
     const std::uint32_t layer0 = u32(pvd + 80);
     for (std::uint32_t s = layer0; s < layer0 + 64 && static_cast<std::uint64_t>(s) * kSector < g_size; ++s) {
         std::uint8_t probe[kSector];
@@ -178,6 +210,29 @@ bool open(const std::string &name, std::uint64_t size, Reader reader, Probe prob
 
 bool is_open() { return static_cast<bool>(g_reader); }
 
+void load_settings(const std::string &path) {
+    std::FILE *file = os::open(path, "r");
+    if (!file) return;
+    char line[160];
+    while (std::fgets(line, sizeof line, file)) {
+        char word[32] = {}, value[32] = {}, more[2] = {};
+        const int words = std::sscanf(line, " %31s %31s %1s", word, value, more);
+        if (words < 1 || word[0] == '#') continue;
+        const std::string key = word, setting = words >= 2 ? value : "";
+        if (key == "disc_type" && words == 2 && (setting == "cd" || setting == "dvd")) g_forced_type = setting == "cd" ? 0x12 : 0x14;
+        else if (key == "exact_30_films" && words == 1) g_scan_films = true;
+        else std::fprintf(stderr, "[disc] %s: not understood, left out: %s%s", path.c_str(), line, std::strchr(line, '\n') ? "" : "\n");
+    }
+    std::fclose(file);
+    if (!is_open()) return;  // open() applies them
+    if (g_forced_type) g_media_type = g_forced_type;
+    if (g_scan_films && g_movies.empty()) scan_films();
+    std::fprintf(stderr, "[disc] %s: disc type %s%s\n", path.c_str(), g_media_type == 0x12 ? "CD" : "DVD",
+                 g_scan_films ? ", films at 30.000 pictures a second timed by that" : "");
+}
+std::uint32_t media_type() { return g_media_type; }
+bool movie_exact_30() { return g_movie_exact_30.load(std::memory_order_relaxed); }
+
 bool read(std::uint32_t sector, std::uint32_t count, void *out) {
     if (!g_reader) return false;
     const cost::Timer time_it(cost::kDisc);
@@ -185,6 +240,14 @@ bool read(std::uint32_t sector, std::uint32_t count, void *out) {
     if (cost::on()) cost::g_disc_bytes += want;
     const auto started = hitch::on() ? hitch::Clock::now() : hitch::Clock::time_point{};
     const std::size_t got = g_reader(static_cast<std::uint64_t>(sector) * kSector, out, want);
+    if (g_indexed && got) {
+        for (const auto &movie : g_movies) {
+            if (sector >= movie.sector && sector - movie.sector < movie.sectors) {
+                g_movie_exact_30.store(movie.exact_30, std::memory_order_relaxed);
+                break;
+            }
+        }
+    }
     if (hitch::on()) {  // PS2_HITCH_LOG=<ms>: a disc read that held the game up (one third of the limit, since a frame has other work too)
         const double ms = hitch::ms_since(started);
         if (ms > hitch::threshold_ms() / 3) std::fprintf(stderr, "[hitch] disc read of %u sectors at sector %u (%.1f MB) took %.1f ms\n", count, sector, want / 1048576.0, ms);

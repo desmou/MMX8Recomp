@@ -40,6 +40,7 @@
 #include <pthread.h>
 #endif
 
+#include "texel_bounds.hpp"
 #include "trusted.hpp"
 #include "hwcache.hpp"
 #include "hwstat.hpp"
@@ -1069,15 +1070,18 @@ bool reads_own_word(const std::uint32_t *rec, const std::uint32_t *setup) {
     return ox == 0 && (tpsm == fpsm || (wide(fpsm) && wide(tpsm)));
 }
 
-// The rectangle of texels (u0..u1, v0..v1, inclusive) that a sprite can read, with a texel to spare on each side for the filter. Whole texture when it
-// cannot be said: not a sprite, no texture, or a rectangle that leaves the texture where the wrap mode would bring it round to the other side.
-// Clamp (mode 1) may leave it by the spare texel: those reads land on the edge, so the rectangle is cut back to the texture.
+// The rectangle of texels (u0..u1, v0..v1, inclusive) that a sprite or triangle can read, with spare texels on each side for the filter
+// (and float rounding for triangles). Whole texture when it cannot be said: lines/points, region repeat, mixed/zero Q, non-finite/huge coords,
+// or upscaled triangles (at g_scale > 1, clamped sub-pixel samples on upright rectangle halves can evaluate slightly outside the triangle's
+// three corners, which on a minified large texture can exceed the fixed 2-texel margin).
 bool read_rect(const std::uint32_t *rec, const std::uint32_t *setup, int &u0, int &v0, int &u1, int &v1) {
     const int tw = std::max(1 << (setup[15] & 0xFFu), static_cast<int>(setup[18] >> 16) + 1), th = std::max(1 << (setup[15] >> 8), static_cast<int>(setup[19] >> 16) + 1);
     u0 = v0 = 0;
     u1 = tw - 1;
     v1 = th - 1;
-    if ((rec[1] & kKindMask) != 1 || !(setup[0] & 16u)) return false;
+    const std::uint32_t kind = rec[1] & kKindMask;
+    if (kind == 0u) return g_scale == 1u && triangle_read_rect(rec, setup, u0, v0, u1, v1);
+    if (kind != 1u || !(setup[0] & 16u)) return false;
     // Wrap mode 3 (region repeat) reads (u & MINU) | MAXU, which need not lie between the corners of the sprite: no rectangle (repeat_range works out its words instead).
     if (region_repeat(setup)) return false;
     float uv[6];
@@ -4139,6 +4143,11 @@ void reset();
 }
 
 void submit(WGPUTextureView present_view = nullptr) {
+    // Queued uploads and palette loads (g_pre) point into this submit's arena, or into an upload cache entry only this submit keeps from
+    // being handed out again: they go with it. A submit between them and the batch that emits them (a picture shown at its time with a
+    // higher rate asked for, framegen.inc show(), comes between two of the game's commands) left them reading the next submit's arena:
+    // Contra's opening film, 840 uploads and then the sprite that draws them, showed coloured blocks for a refresh.
+    if (!g_pre.empty()) emit_pre();
     const auto write_blit = [] {  // present()'s parameters, when this submit does not hand them to the job
         if (!post::g_blit_pending) return;
         post::drain();
@@ -5552,7 +5561,8 @@ static bool compile_pipelines() {
     const char *trusted_why = "";
     // (PS2_GS_SHADER_TRUSTED=1 lets a shader loaded from a file go without them too, so a shader experiment is timed as the built-in one runs)
     const bool trusted = (shader_text.empty() || os::env("PS2_GS_SHADER_TRUSTED") == "1") &&
-                         trusted_shader(g_vendor_id, is_windows, os::env("PS2_GPU_TRUSTED"), &trusted_why);
+                         trusted_shader(g_vendor_id, is_windows, os::env("PS2_GPU_TRUSTED"), &trusted_why,
+                                        g_dx12_compiler != nullptr);
     if (trusted) std::fprintf(stderr, "[gpu] draw program without wgpu's run-time checks (%s)\n", trusted_why);
     WGPUShaderModule module = trusted ? wgpuDeviceCreateShaderModuleTrusted(g_device, &md, WGPUShaderRuntimeChecks_None) : wgpuDeviceCreateShaderModule(g_device, &md);
 #endif
@@ -6580,6 +6590,7 @@ bool attach_surface(const SurfaceTarget &target) {
     wgpuSurfaceCapabilitiesFreeMembers(caps);
     g_surface_width = target.width;
     g_surface_height = target.height;
+    if (target.width && target.height) ps2::g_options.screen_aspect.store(static_cast<float>(target.width) / static_cast<float>(target.height), std::memory_order_relaxed);
     g_hdr.wanted = -1;  // HDR asked for at the start: the first swap chain is already RGBA16Float
     hdr_poll();
     configure_surface();
@@ -6680,6 +6691,8 @@ void resize_surface(std::uint32_t width, std::uint32_t height) {
     if (!g_surface || (width == g_surface_width && height == g_surface_height)) return;
     g_surface_width = width;
     g_surface_height = height;
+    // the screen's shape, for ultrawide (a minimized window has no size: the shape it had stays)
+    if (width && height) ps2::g_options.screen_aspect.store(static_cast<float>(width) / static_cast<float>(height), std::memory_order_relaxed);
     configure_surface();
 }
 
@@ -6992,7 +7005,10 @@ bool present(const DisplaySource &src) {
     log.skipped(false);
     const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
-    const bool blend = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;
+    // (not while pictures are made between the game's from fields drawn at one height: only the game's own would be blended, and the
+    // picture would soften and sharpen in turn)
+    const bool blend = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off && !ps2::motion_blur_off() &&
+                       !(fg::target() && fgpu::g.steady);
     const std::uint32_t param = display_params(src, current);
     push_display(src, current, param);
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);

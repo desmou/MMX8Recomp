@@ -20,6 +20,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <functional>
@@ -42,11 +45,13 @@ bool any();  // PS2_TRACE_DRAWS is set: kick() looks at this flag instead of cal
 }
 
 // Widescreen that stretches nothing (ps2/video.hpp). The game draws a 4:3 picture; in widescreen its 3D is made wider by the game's
-// own widescreen patch (the toggles file) and the whole picture is shown 16:9. The 2D drawn over the 3D would come out a third too
-// wide, so it is drawn a quarter narrower, toward the middle: on the screen it then has its own shape, in the middle 4:3 of the
+// own widescreen patch (the toggles file) and the whole picture is shown 16:9 (or wider: ultrawide, ps2/video.hpp). The 2D drawn over
+// the 3D would come out a third too wide (in 16:9), so it is drawn a quarter narrower (4:3 over the shape: picture_narrowing), toward
+// the middle: on the screen it then has its own shape, in the middle 4:3 of the
 // picture, as a widescreen PC game places its status bars. What counts as that 2D: no perspective, sent by the program itself (the
 // vector unit's shapes are the 3D's, projected; the game's 2D may still test depth, as its message window does), into the buffer
-// the 3D scene is drawn in (the one with the most shapes in perspective the frame before), and not
+// the 3D scene is drawn in (the one with the most shapes in perspective the frame before, or the frame before that, for a game that
+// draws into two display buffers in turn), and not
 //   - a copy of a picture (its texture starts where a buffer drawn into lately starts, or lies in the scene's buffer: the game's
 //     pictures and its blur and glow passes),
 //   - a shape from the left edge to the right one (a backdrop, a fade, a clear: those are to fill the screen).
@@ -54,11 +59,14 @@ bool any();  // PS2_TRACE_DRAWS is set: kick() looks at this flag instead of cal
 // them in a row, so a dark moment between two scenes does not switch the shape back and forth. PS2_WIDE2D_LOG=1 prints the counts.
 //
 // The status bars of play go to the sides instead, as a widescreen PC game puts them: each keeps the distance from its own edge of the
-// screen that it has in 4:3 (left anchored: x * 3/4; right anchored: the same from the right edge). Which 2D that is comes from the
-// game folder's hud.txt: "hud_page <page> [tbw <width>] [psm <format>] [rows <top> <bottom>] [cols <left> <right>] [texels <u0> <u1>
-// <v0> <v1>]" names a texture page the status bars come from, and optionally the buffer width and texel format it is read with, the
-// rows and columns of the 4:3 screen its pieces lie in and the texels they are read from (for a page the status bars share with the message window and other things
-// that stay in the middle); without the file every 2D stays in the middle. A frame is one of play when its first 2D that would be narrowed is a status bar
+// screen that it has in 4:3 (left anchored: x * 3/4 in 16:9; right anchored: the same from the right edge). Which 2D that is comes from the
+// game folder's hud.txt: "hud_page <page> [tbw <width>] [psm <format>] [rows <top> <bottom>] [cols <left> <right>] [texels <v0> <v1> |
+// texels <u0> <u1> <v0> <v1>] [follows]" names a texture page the status bars come from, and optionally the buffer width and texel
+// format it is read with, the rows and columns of the 4:3 screen its pieces lie in (for a page the status bars share with the message
+// window and other things that stay in the middle) and the texels they are cut from: two numbers are rows of the texture, for shapes
+// drawn with UV (for a font page whose other glyphs are drawn elsewhere: Galerians: Ash's numbers beside its bars and its damage numbers
+// over the enemies); four are a rectangle of texels (Mega Man X8's message window and boss names share a page with its gauges). Without
+// the file every 2D stays in the middle. A frame is one of play when its first 2D that would be narrowed is a status bar
 // piece (a game's pause menu draws its own panels first, and keeps its status bar pieces in the middle with them). The pieces are put
 // together into elements (pieces that touch, the frame before), and an element whose middle is left of the screen's middle goes
 // left; one in the middle or right of it goes right.
@@ -66,7 +74,8 @@ namespace wide2d {
 constexpr int kFlatFrames = 8;
 constexpr std::uint32_t kMin3d = 8;  // primitives with perspective or a depth test that make a frame one of 3D
 bool g_watch = false;  // widescreen, no film: count this frame's primitives (the drawing thread's own copy of the state)
-bool g_on = false;     // ... and the picture is 16:9: make the 2D narrower
+bool g_on = false;     // ... and the picture is wider than 4:3: make the 2D narrower
+float g_narrowing = 0.75f;  // ... by this much (4:3 over the picture shape), for the whole frame
 std::uint32_t g_3d = 0, g_2d = 0, g_squeezed = 0, g_other = 0;
 int g_flat_run = 0;
 bool g_flat = false;
@@ -74,14 +83,75 @@ std::uint32_t g_targets[4] = {~0u, ~0u, ~0u, ~0u};  // the last buffers drawn in
 std::uint32_t g_target_blocks[4] = {};                // ... and their size: whole pages, as wide as the buffer, as tall as the scissor
 // the buffer the 3D scene is drawn in: this frame's count of shapes in perspective for each of a few buffers, and last frame's choice
 std::uint32_t g_scene = ~0u, g_scene_fbp[4] = {~0u, ~0u, ~0u, ~0u}, g_scene_count[4] = {};
+// ... and the choice of the frame before that. A game that draws each frame straight into one of two display buffers in turn
+// (Galerians: Ash: 0 and 8C0) draws this frame's 3D and 2D into the buffer last frame did not use, so both count as the scene's.
+// A game with one scene buffer has the same buffer in both.
+std::uint32_t g_scene_before = ~0u;
+bool scene_buffer(std::uint32_t fbp) { return fbp == g_scene || fbp == g_scene_before; }
 
 // The status bars (hud.txt): the page, this frame's state, the pieces drawn this frame and the elements of the frame before.
 namespace hud {
 struct Box { std::int32_t x0, x1, y0, y1; };  // pixels from the buffer's offset
 struct Element { Box box; bool left; };
-// a texture page (TBP), its buffer width (0: any), its texel format (~0: any), the rows and columns of the screen and the texels it is read from
-struct Rule { std::uint32_t page, tbw, psm; std::int32_t top, bottom, left, right, u0, u1, v0, v1; };
+// a texture page (TBP), its buffer width (0: any), its texel format (~0: any), the rows and columns of the screen, and the texels it is
+// cut from: rows of the texture for shapes drawn with UV (texels with two numbers), or a rectangle of the vertices' UV (four numbers)
+struct Rule {
+    std::uint32_t page, tbw, psm = ~0u;
+    std::int32_t top = INT32_MIN, bottom = INT32_MAX, left = INT32_MIN, right = INT32_MAX;
+    std::int32_t vtop = INT32_MIN, vbottom = INT32_MAX;                              // texels <v0> <v1>
+    std::int32_t u0 = INT32_MIN, u1 = INT32_MAX, v0 = INT32_MIN, v1 = INT32_MAX;     // texels <u0> <u1> <v0> <v1>
+    bool follows = false;
+};
+// The texels of a shape for the rules: the texture's rows it is cut from when drawn with UV (INT32_MIN and INT32_MAX otherwise), and the
+// rectangle of its vertices' UV registers whichever way it is drawn
+struct Texels { std::int32_t vtop, vbottom, u0, u1, v0, v1; };
 std::vector<Rule> g_rules;                   // empty: no hud.txt (or nothing in it)
+// "label_page <page> [tbw <width>] [rows <top> <bottom>] [texels <top> <bottom>]": 2D from that page (and those rows) is a label the game
+// puts in the scene. It is made narrower as other 2D, but it does not decide whether a frame is one of play: Galerians: Ash draws its
+// damage numbers over the enemy it hit and the words of what Rion picks up from its font page, before its status display, and every
+// frame with one was taken for a menu's, which put the status display back in the middle while the label showed.
+std::vector<Rule> g_labels;
+// "labels_outside_hud_rows": the same for any 2D lying wholly above or below the rows of every hud_page (the names of what Rion picks up,
+// the room's name): only 2D where the status display lies decides. Galerians: Ash shows no menu over its 3D (its Serum menu is a flat
+// screen), so labels the game draws first, wherever they are, made its status display jump.
+bool g_labels_outside = false;
+// A hud_page with "follows" is a status piece only once this frame has drawn one from another hud_page: Galerians: Ash takes the
+// numbers R3 shows beside its bars from the font page of its damage numbers, and draws them after the bars.
+struct EdgeRule { unsigned page, tbw; int top, bottom, left_end, right_start; };
+std::vector<EdgeRule> g_edges;
+// "depth_tested_is_3d": in a frame of play (its status bars, hud_edges, were drawn this frame or the one before), a shape the program
+// sends itself with a real depth test (ZTE, ZTST not ALWAYS) belongs to the 3D scene, as the vector unit's do. Contra projects its
+// shots, muzzle flashes, sparks and smoke on the EE and draws them depth tested into the scene; they are placed with the widened
+// projection already, and narrowing them again put them a quarter closer to the middle than the 3D around them (shots left the gun
+// at the wrong place). Its status bars draw with ZTST ALWAYS. Its mission select draws its 2D depth tested too (at Z 10000, over
+// the globe) but has no status bars, so it is still narrowed.
+bool g_depth_world = false;
+// "depth_tested_is_3d_below <z>": a shape the program sends itself with a real depth test, all of it at a depth below <z> (hex), belongs
+// to the 3D scene and keeps its place, in any frame. Galerians: Ash draws all its 2D depth tested: its status display, its bar fills
+// and the numbers R3 shows at the very front (FFFFD4 to FFFFE1), and the four markers around the enemy it faces at that enemy's own
+// depth (about D00), placed by the game with its widened projection. Narrowed, the markers slid toward the middle, off the enemy; and
+// drawn before the status display they were the first 2D of the frame, which made every frame with them one of a menu: the status
+// display jumped back to the middle while they showed. Its status display also hides at times in play, so this does not wait for one.
+std::uint32_t g_depth_world_below = 0;
+std::uint32_t g_world = 0;  // shapes it kept this frame (PS2_WIDE2D_LOG)
+char g_menu_by[96] = {};    // the shape that made this frame a menu's (PS2_WIDE2D_LOG=2)
+std::uint32_t g_middle = 0; // status pieces this frame left in the middle (a menu's: PS2_WIDE2D_LOG)
+// "min_3d <n>": a frame is one of 3D (shown 16:9) from n shapes in perspective, not kMin3d. Galerians: Ash draws a light streak of
+// 12 or so such shapes over the full-screen pictures of its boot screens; its title has 90 and more, its rooms thousands.
+std::uint32_t g_min_3d = kMin3d;
+// "hud_fills": in a frame of play, a shape with no texture that lies inside a status bar element goes to the same side as the element.
+// Galerians: Ash fills its HP and AP bars with untextured gradient strips between the textured frames of its status display; left in
+// the middle they would stay behind when the frames move to the right edge.
+bool g_fills = false;
+bool g_play_last = false;  // the frame before drew status bars (hud_edges)
+// "wrap_tiles <first page> <last page> <period> <tile width> <tile height>": a background of tiles that repeats every <period> pixels
+// across the screen and scrolls (Contra's mission select). The game draws only what a 4:3 screen shows, so in 16:9 the strips at the
+// sides were empty, and a tile left the right edge before it reached it and came in late at the left. Such a tile (a 2D shape outside
+// a frame of play, its texture on one of these pages, exactly one tile of texels) is drawn three times: itself, held by the scissor to
+// what a 4:3 screen shows, and a copy a period to each side, held to the strip outside it. Every pixel is drawn once, from the tile
+// the game would draw there.
+struct WrapRule { unsigned first, last; int period, tile_w, tile_h; };
+std::vector<WrapRule> g_wraps;
 int g_frame = -1;                            // this frame: -1 not decided yet, 0 not play (a menu), 1 play
 std::vector<Box> g_pieces;                   // the page's pieces moved this frame
 std::vector<Element> g_elements;             // ... grouped, from the frame before
@@ -97,27 +167,79 @@ void load() {
     if (!f) return;
     char line[256];
     while (std::fgets(line, sizeof line, f)) {
-        std::vector<std::string> words;
-        for (char *w = std::strtok(line, " \t\r\n"); w && *w != '#'; w = std::strtok(nullptr, " \t\r\n")) words.emplace_back(w);
-        if (words.size() < 2 || words[0] != "hud_page") continue;
-        Rule r{static_cast<std::uint32_t>(std::strtoul(words[1].c_str(), nullptr, 16)) & 0x3FFFu, 0u, ~0u, INT32_MIN, INT32_MAX, INT32_MIN, INT32_MAX,
-               INT32_MIN, INT32_MAX, INT32_MIN, INT32_MAX};
-        bool ok = true;
-        const auto num = [&](std::size_t i) { return i < words.size() ? static_cast<std::int32_t>(std::strtol(words[i].c_str(), nullptr, 10)) : (ok = false, 0); };
-        for (std::size_t i = 2; i < words.size() && ok;) {
-            const std::string &k = words[i];
-            if (k == "tbw") r.tbw = static_cast<std::uint32_t>(num(i + 1)), i += 2;
-            else if (k == "psm") r.psm = static_cast<std::uint32_t>(num(i + 1)), i += 2;
-            else if (k == "rows") r.top = num(i + 1), r.bottom = num(i + 2), i += 3;
-            else if (k == "cols") r.left = num(i + 1), r.right = num(i + 2), i += 3;
-            else if (k == "texels") r.u0 = num(i + 1), r.u1 = num(i + 2), r.v0 = num(i + 3), r.v1 = num(i + 4), i += 5;
-            else ok = false;
+        char flag[32] = {};
+        if (std::sscanf(line, " %31s", flag) == 1 && std::string(flag) == "depth_tested_is_3d") {
+            g_depth_world = true;
+            std::fprintf(stderr, "[wide2d] %s: shapes the program draws with a depth test belong to the 3D and keep their place\n", path.c_str());
+            continue;
         }
-        if (ok && r.top <= r.bottom && r.left <= r.right && r.u0 <= r.u1 && r.v0 <= r.v1) g_rules.push_back(r);
-        else std::fprintf(stderr, "[wide2d] %s: not understood: hud_page %s\n", path.c_str(), words[1].c_str());
+        unsigned below = 0;
+        if (std::sscanf(line, " depth_tested_is_3d_below %x", &below) == 1 && below > 0) {
+            g_depth_world_below = below;
+            std::fprintf(stderr, "[wide2d] %s: shapes the program draws with a depth test below depth %X belong to the 3D and keep their place\n", path.c_str(), below);
+            continue;
+        }
+        if (std::sscanf(line, " %31s", flag) == 1 && std::string(flag) == "labels_outside_hud_rows") {
+            g_labels_outside = true;
+            std::fprintf(stderr, "[wide2d] %s: 2D away from the status bars' rows does not make a frame a menu's\n", path.c_str());
+            continue;
+        }
+        if (std::sscanf(line, " %31s", flag) == 1 && std::string(flag) == "hud_fills") {
+            g_fills = true;
+            std::fprintf(stderr, "[wide2d] %s: shapes with no texture inside the status bars go to the side with them\n", path.c_str());
+            continue;
+        }
+        unsigned min_3d = 0;
+        if (std::sscanf(line, " min_3d %u", &min_3d) == 1 && min_3d > 0) {
+            g_min_3d = min_3d;
+            std::fprintf(stderr, "[wide2d] %s: a frame with fewer than %u shapes in perspective is a 2D screen, shown 4:3\n", path.c_str(), min_3d);
+            continue;
+        }
+        WrapRule wrap{};
+        if (std::sscanf(line, " wrap_tiles %x %x %d %d %d", &wrap.first, &wrap.last, &wrap.period, &wrap.tile_w, &wrap.tile_h) == 5 && wrap.period > 0) {
+            g_wraps.push_back(wrap);
+            std::fprintf(stderr, "[wide2d] %s: tiles on texture pages %X to %X repeat every %d pixels: copies fill the sides\n", path.c_str(), wrap.first, wrap.last, wrap.period);
+            continue;
+        }
+        EdgeRule edge{};
+        if (std::sscanf(line, " hud_edges %x %u %d %d %d %d", &edge.page, &edge.tbw,
+                        &edge.top, &edge.bottom, &edge.left_end, &edge.right_start) == 6) {
+            g_edges.push_back(edge);
+            continue;
+        }
+        std::vector<std::string> words;
+        {
+            std::istringstream in(std::string(line).substr(0, std::string(line).find('#')));
+            for (std::string w; in >> w;) words.push_back(w);
+        }
+        if (words.size() < 2 || (words[0] != "hud_page" && words[0] != "label_page")) continue;
+        const std::string &word = words[0];
+        Rule r{static_cast<std::uint32_t>(std::strtoul(words[1].c_str(), nullptr, 16)) & 0x3FFFu, 0u};
+        const auto is_number = [&](std::size_t i) {
+            if (i >= words.size()) return false;
+            char *end = nullptr;
+            std::strtol(words[i].c_str(), &end, 10);
+            return end != words[i].c_str() && *end == '\0';
+        };
+        const auto num = [&](std::size_t i) { return static_cast<std::int32_t>(std::strtol(words[i].c_str(), nullptr, 10)); };
+        bool good = true;
+        for (std::size_t i = 2; good && i < words.size();) {
+            const std::string &key = words[i];
+            if (key == "tbw" && is_number(i + 1)) r.tbw = static_cast<std::uint32_t>(num(i + 1)), i += 2;
+            else if (key == "psm" && is_number(i + 1)) r.psm = static_cast<std::uint32_t>(num(i + 1)), i += 2;
+            else if (key == "rows" && is_number(i + 2)) r.top = num(i + 1), r.bottom = num(i + 2), good = r.top <= r.bottom, i += 3;
+            else if (key == "cols" && is_number(i + 2)) r.left = num(i + 1), r.right = num(i + 2), good = r.left <= r.right, i += 3;
+            else if (key == "texels" && is_number(i + 4))
+                r.u0 = num(i + 1), r.u1 = num(i + 2), r.v0 = num(i + 3), r.v1 = num(i + 4), good = r.u0 <= r.u1 && r.v0 <= r.v1, i += 5;
+            else if (key == "texels" && is_number(i + 2)) r.vtop = num(i + 1), r.vbottom = num(i + 2), good = r.vtop <= r.vbottom, i += 3;
+            else if (key == "follows" && word == "hud_page") r.follows = true, ++i;
+            else good = false;
+        }
+        if (good) (word == "label_page" ? g_labels : g_rules).push_back(r);
+        else std::fprintf(stderr, "[wide2d] %s: not understood, left out: %s", path.c_str(), line);
     }
     std::fclose(f);
-    for (const Rule &r : g_rules) {
+    const auto describe = [](const Rule &r) {
         char text[96];
         std::snprintf(text, sizeof text, "texture page %X", r.page);
         std::string what = text;
@@ -125,19 +247,33 @@ void load() {
         if (r.psm != ~0u) what += " in format " + std::to_string(r.psm);
         if (r.top != INT32_MIN) what += " in rows " + std::to_string(r.top) + " to " + std::to_string(r.bottom);
         if (r.left != INT32_MIN) what += " in columns " + std::to_string(r.left) + " to " + std::to_string(r.right);
+        if (r.vtop != INT32_MIN) what += " cut from its rows " + std::to_string(r.vtop) + " to " + std::to_string(r.vbottom);
         if (r.u0 != INT32_MIN) what += " from texels " + std::to_string(r.u0) + "-" + std::to_string(r.u1) + " x " + std::to_string(r.v0) + "-" + std::to_string(r.v1);
-        std::fprintf(stderr, "[wide2d] %s: in widescreen the status bars of %s go to the sides\n", path.c_str(), what.c_str());
-    }
+        if (r.follows) what += ", after the others";
+        return what;
+    };
+    for (const Rule &r : g_labels)
+        std::fprintf(stderr, "[wide2d] %s: 2D from %s is a label in the scene: it does not make a frame a menu's\n", path.c_str(), describe(r).c_str());
+    for (const Rule &r : g_rules)
+        std::fprintf(stderr, "[wide2d] %s: in widescreen the status bars of %s go to the sides\n", path.c_str(), describe(r).c_str());
 }
 
-// Whether a textured shape of page `tbp` read `tbw` wide in format `psm`, covering `box` (pixels from the buffer's offset) and texels
-// [u0, u1] x [v0, v1], is a status bar piece.
-bool piece(std::uint32_t tbp, std::uint32_t tbw, std::uint32_t psm, const Box &box, std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1) {
-    for (const Rule &r : g_rules)
+// Whether a textured shape of page `tbp` read `tbw` wide in format `psm`, covering `box` (pixels from the buffer's offset) and cut from
+// `tex`, is a status bar piece (or, with g_labels, a label).
+bool piece(std::uint32_t tbp, std::uint32_t tbw, std::uint32_t psm, const Box &box, const Texels &tex, const std::vector<Rule> &rules = g_rules) {
+    for (const Rule &r : rules)
         if (r.page == tbp && (r.tbw == 0 || r.tbw == tbw) && (r.psm == ~0u || r.psm == psm) && box.y0 >= r.top && box.y1 <= r.bottom &&
-            box.x0 >= r.left && box.x1 <= r.right && u0 >= r.u0 && u1 <= r.u1 && v0 >= r.v0 && v1 <= r.v1)
+            box.x0 >= r.left && box.x1 <= r.right && tex.vtop >= r.vtop && tex.vbottom <= r.vbottom &&
+            tex.u0 >= r.u0 && tex.u1 <= r.u1 && tex.v0 >= r.v0 && tex.v1 <= r.v1 && (!r.follows || g_frame == 1))
             return true;
     return false;
+}
+
+// labels_outside_hud_rows: whether rows top..bottom miss the rows of every hud_page
+bool outside_rows(std::int32_t top, std::int32_t bottom) {
+    for (const Rule &r : g_rules)
+        if (bottom >= r.top && top <= r.bottom) return false;
+    return true;
 }
 
 // The pieces of the frame that ended, grouped: pieces closer than a few pixels make one element.
@@ -166,6 +302,17 @@ void group() {
     g_pieces.clear();
 }
 
+// hud_fills: whether a shape with no texture lies inside a status bar element (the frame before's, or a piece drawn this frame), and the
+// side it goes to with it.
+bool holds(const Box &b, std::int32_t width, bool &left) {
+    const auto inside = [&](const Box &e) { return b.x0 >= e.x0 - 2 && b.x1 <= e.x1 + 2 && b.y0 >= e.y0 - 2 && b.y1 <= e.y1 + 2; };
+    for (const Element &e : g_elements)
+        if (inside(e.box)) return left = (e.box.x0 + e.box.x1) / 2 < width / 2, true;
+    for (const Box &piece : g_pieces)
+        if (inside(piece)) return left = (piece.x0 + piece.x1) / 2 < width / 2, true;
+    return false;
+}
+
 // Left (true) or right: the element of the frame before that this piece lies in (it may have moved a little since), else the piece itself.
 bool goes_left(const Box &b, std::int32_t width) {
     const std::int32_t cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
@@ -176,9 +323,11 @@ bool goes_left(const Box &b, std::int32_t width) {
 }  // namespace hud
 
 void frame_start() {
-    static const bool log = std::getenv("PS2_WIDE2D_LOG") != nullptr;
+    static const char *log_value = std::getenv("PS2_WIDE2D_LOG");
+    static const bool log = log_value != nullptr;
+    static const std::uint64_t log_every = log && std::atoi(log_value) >= 2 ? 1 : 30;  // PS2_WIDE2D_LOG=2: every frame
     if (g_watch) {
-        if (g_3d >= kMin3d) {
+        if (g_3d >= hud::g_min_3d) {
             g_flat_run = 0;
             g_flat = false;
         } else if (g_2d && ++g_flat_run >= kFlatFrames) {
@@ -186,10 +335,12 @@ void frame_start() {
         }
         if (log && (g_3d || g_2d)) [[unlikely]] {
             static std::uint64_t n = 0;
-            if (n++ % 30 == 0)
-                std::fprintf(stderr, "[wide2d] f%llu 3D %u, 2D %u (narrowed %u, status bars to the left %u, right %u), copies and backdrops %u: %s%s\n",
+            if (n++ % log_every == 0)
+                std::fprintf(stderr, "[wide2d] f%llu 3D %u, 2D %u (narrowed %u, status bars to the left %u, right %u), copies and backdrops %u: %s%s%s%s\n",
                              static_cast<unsigned long long>(frame_count()), g_3d, g_2d, g_squeezed, hud::g_moved_left, hud::g_moved_right, g_other,
-                             g_flat ? "4:3 (no 3D)" : "16:9", hud::g_frame == 0 ? ", a menu" : "");
+                             g_flat ? "4:3 (no 3D)" : "16:9", hud::g_frame == 0 ? (log_every == 1 ? (std::string(", a menu by ") + hud::g_menu_by).c_str() : ", a menu") : "",
+                             hud::g_world ? (", " + std::to_string(hud::g_world) + " kept by their depth").c_str() : "",
+                             hud::g_middle ? (", " + std::to_string(hud::g_middle) + " status pieces in the middle").c_str() : "");
         }
     } else {
         g_flat_run = 0;
@@ -198,21 +349,37 @@ void frame_start() {
     int most = 0;
     for (int i = 1; i < 4; ++i)
         if (g_scene_count[i] > g_scene_count[most]) most = i;
+    g_scene_before = g_scene;
     if (g_scene_count[most] >= kMin3d) g_scene = g_scene_fbp[most];
     for (int i = 0; i < 4; ++i) g_scene_fbp[i] = ~0u, g_scene_count[i] = 0;
     ps2::set_flat_picture(g_flat);
-    g_watch = ps2::g_options.widescreen.load(std::memory_order_relaxed) && !ps2::film_playing();
+    g_watch = ps2::picture_widened() && !ps2::film_playing();
     g_on = g_watch && !g_flat;
+    g_narrowing = ps2::picture_narrowing();
     g_3d = g_2d = g_squeezed = g_other = 0;
     hud::load();
     if (hud::g_frame == 1) hud::group();
     else if (hud::g_frame == 0) hud::g_elements.clear(), hud::g_pieces.clear();
     hud::g_frame = -1;
+    hud::g_play_last = hud::g_moved_left + hud::g_moved_right > 0;
     hud::g_moved_left = hud::g_moved_right = 0;
+    hud::g_world = hud::g_middle = 0;
 }
 
+// Set by look() for the shape it returns: a tile of a wrap_tiles background, the period in 1/16 pixels after narrowing (0: none).
+std::int32_t g_wrap_shift = 0;
+
 // Looks at one primitive; returns the vertices to draw it with: `out`, made narrower, or the queue's own.
+// A textured shape whose Q is beyond any perspective (2^60 and more at every corner): a game drawing 2D with S, T and Q made so that
+// S/Q and T/Q come out right. Galerians: Ash draws its films' subtitles and its motion trail so (Q 0x7FFFFFFF, set_stq); they are 2D.
+bool flat_stq(const State &s, int needed) {
+    for (int i = 0; i < needed; ++i)
+        if (!(s.queue[i].q >= 0x1p60f)) return false;
+    return needed > 0;
+}
+
 const Vertex *look(const State &s, std::uint32_t prim, int needed, Vertex *out) {
+    g_wrap_shift = 0;
     const std::uint64_t attr = (s.prmodecont & 1u) ? s.prim : ((s.prim & 7u) | (s.prmode & ~7ull));
     const Context &c = s.ctx[(attr >> 9) & 1u];
     const std::uint32_t fbp = static_cast<std::uint32_t>(c.frame & 0x1FFu) * 32u, fbw = static_cast<std::uint32_t>(c.frame >> 16) & 0x3Fu;
@@ -223,7 +390,8 @@ const Vertex *look(const State &s, std::uint32_t prim, int needed, Vertex *out) 
     }
     const bool textured = attr & 0x10u, uv = attr & 0x100u;
     const bool depth = ((c.test >> 16) & 1u) && ((c.test >> 17) & 3u) != 1u;  // ZTE, and ZTST not ALWAYS
-    if (textured && !uv) {
+    const bool perspective = textured && !uv && !flat_stq(s, needed);
+    if (perspective) {
         for (int i = 0; i < 4; ++i)
             if (g_scene_fbp[i] == fbp || g_scene_fbp[i] == ~0u) {
                 g_scene_fbp[i] = fbp;
@@ -232,16 +400,22 @@ const Vertex *look(const State &s, std::uint32_t prim, int needed, Vertex *out) 
             }
     }
     const bool vector_unit = trace::g_path == 1;
-    if ((textured && !uv) || (depth && vector_unit) || prim == 0) {
+    bool world = false;  // depth_tested_is_3d_below
+    if (depth && !vector_unit && !perspective && hud::g_depth_world_below && prim != 0) {
+        world = true;
+        for (int i = 0; i < needed && world; ++i) world = s.queue[i].z < hud::g_depth_world_below;
+        hud::g_world += world;
+    }
+    if (perspective || world || (depth && (vector_unit || (hud::g_depth_world && (hud::g_play_last || hud::g_moved_left + hud::g_moved_right > 0)))) || prim == 0) {
         g_3d += prim != 0;
         return s.queue;
     }
     ++g_2d;
     const std::uint32_t width = fbw * 64u;
     const std::uint32_t tbp = static_cast<std::uint32_t>(c.tex0 & 0x3FFFu);
-    const char *why = width < 512u ? "small buffer" : fbp != g_scene ? "not the scene's buffer" : vector_unit ? "vector unit" : nullptr;
+    const char *why = width < 512u ? "small buffer" : !scene_buffer(fbp) ? "not the scene's buffer" : vector_unit ? "vector unit" : nullptr;
     for (int i = 0; i < 4 && textured && !why; ++i)
-        if (g_targets[i] != ~0u && (tbp == g_targets[i] || (g_targets[i] == g_scene && tbp > g_targets[i] && tbp < g_targets[i] + g_target_blocks[i])))
+        if (g_targets[i] != ~0u && (tbp == g_targets[i] || (scene_buffer(g_targets[i]) && tbp > g_targets[i] && tbp < g_targets[i] + g_target_blocks[i])))
             why = "a copy";
     bool copy = why != nullptr;
     const std::int32_t ofx = static_cast<std::int32_t>(c.xyoffset & 0xFFFFu);
@@ -268,7 +442,10 @@ const Vertex *look(const State &s, std::uint32_t prim, int needed, Vertex *out) 
         }
         return v;
     }();
-    const bool log_this = !log_frames.empty() && std::any_of(log_frames.begin(), log_frames.end(), [](std::uint64_t n) { return frame_count() >= n && frame_count() < n + 2; });
+    // PS2_WIDE2D_PAGE=<tbp>: every 2D shape of that texture page, in any frame (where a game uses a page of its status bars elsewhere)
+    static const std::uint32_t log_page = static_cast<std::uint32_t>(std::strtoul(ps2::os::env("PS2_WIDE2D_PAGE").c_str(), nullptr, 16));
+    const bool log_this = std::any_of(log_frames.begin(), log_frames.end(), [](std::uint64_t n) { return frame_count() >= n && frame_count() < n + 2; }) ||
+                          (log_page && textured && tbp == log_page);
     if (log_this) [[unlikely]] {
         std::uint32_t u0 = ~0u, u1 = 0, v0 = ~0u, v1 = 0;
         for (int i = 0; i < needed; ++i)
@@ -283,19 +460,33 @@ const Vertex *look(const State &s, std::uint32_t prim, int needed, Vertex *out) 
         return s.queue;
     }
     if (!g_on) return s.queue;
+    std::int32_t vtop = INT32_MIN, vbottom = INT32_MAX;  // the texture's rows the shape is cut from (UV only)
+    if (textured && uv) {
+        vtop = INT32_MAX, vbottom = INT32_MIN;
+        for (int i = 0; i < needed; ++i)
+            vtop = std::min(vtop, static_cast<std::int32_t>(s.queue[i].v) / 16), vbottom = std::max(vbottom, static_cast<std::int32_t>(s.queue[i].v) / 16);
+    }
     ++g_squeezed;
     // the status bars: left or right anchored in a frame of play (hud.txt)
-    bool hud_piece = false;
-    if (textured && !hud::g_rules.empty()) {
-        std::int32_t u0 = INT32_MAX, u1 = INT32_MIN, v0 = INT32_MAX, v1 = INT32_MIN;
-        for (int i = 0; i < needed; ++i) {
-            const auto u = static_cast<std::int32_t>(s.queue[i].u), v = static_cast<std::int32_t>(s.queue[i].v);
-            u0 = std::min(u0, u), u1 = std::max(u1, u), v0 = std::min(v0, v), v1 = std::max(v1, v);
-        }
-        hud_piece = hud::piece(tbp, static_cast<std::uint32_t>(c.tex0 >> 14) & 0x3Fu, static_cast<std::uint32_t>(c.tex0 >> 20) & 0x3Fu,
-                               hud::Box{lo / 16, hi / 16, top / 16, bottom / 16}, u0 / 16, u1 / 16, v0 / 16, v1 / 16);
+    hud::Texels texels{vtop, vbottom, INT32_MAX, INT32_MIN, INT32_MAX, INT32_MIN};
+    for (int i = 0; i < needed; ++i) {
+        const auto u = static_cast<std::int32_t>(s.queue[i].u) / 16, v = static_cast<std::int32_t>(s.queue[i].v) / 16;
+        texels.u0 = std::min(texels.u0, u), texels.u1 = std::max(texels.u1, u), texels.v0 = std::min(texels.v0, v), texels.v1 = std::max(texels.v1, v);
     }
-    if (hud::g_frame < 0) hud::g_frame = hud_piece ? 1 : 0;
+    const std::uint32_t tbw = static_cast<std::uint32_t>(c.tex0 >> 14) & 0x3Fu, psm = static_cast<std::uint32_t>(c.tex0 >> 20) & 0x3Fu;
+    const hud::Box shape_box{lo / 16, hi / 16, top / 16, bottom / 16};
+    const bool hud_piece = textured && !hud::g_rules.empty() && hud::piece(tbp, tbw, psm, shape_box, texels);
+    // label_page: a label in the scene does not decide it
+    const bool label = !hud_piece && ((textured && !hud::g_labels.empty() &&
+                                       hud::piece(tbp, tbw, psm, shape_box, texels, hud::g_labels)) ||
+                                      (hud::g_labels_outside && hud::outside_rows(top / 16, bottom / 16)));
+    if (hud::g_frame < 0 && !label) {
+        hud::g_frame = hud_piece ? 1 : 0;
+        if (!hud_piece)
+            std::snprintf(hud::g_menu_by, sizeof hud::g_menu_by, "prim %u x %d-%d y %d-%d tbp %X%s texels %d-%d", prim, lo / 16, hi / 16, top / 16, bottom / 16, tbp,
+                          textured ? "" : " (no texture)", vtop == INT32_MIN ? -1 : vtop, vbottom == INT32_MAX ? -1 : vbottom);
+    }
+    hud::g_middle += hud_piece && hud::g_frame == 0;
     int anchor = 0;  // -1 left, 1 right, 0 the middle
     if (hud_piece && hud::g_frame == 1) {
         const hud::Box box{lo / 16, hi / 16, top / 16, bottom / 16};
@@ -303,11 +494,35 @@ const Vertex *look(const State &s, std::uint32_t prim, int needed, Vertex *out) 
         anchor = hud::goes_left(box, static_cast<std::int32_t>(width)) ? -1 : 1;
         ++(anchor < 0 ? hud::g_moved_left : hud::g_moved_right);
     }
-    // from the middle, the left edge or the right edge, a quarter closer to it
+    bool fill_left = false;
+    if (!textured && hud::g_fills && hud::g_frame == 1 && hud::holds({lo / 16, hi / 16, top / 16, bottom / 16}, static_cast<std::int32_t>(width), fill_left)) {
+        anchor = fill_left ? -1 : 1;
+        ++(anchor < 0 ? hud::g_moved_left : hud::g_moved_right);
+    }
+    // Contra uses one atlas for both players and the centered hit-rate meter. Its
+    // particles can arrive before the HUD, so recognize its edge widgets at the draw.
+    if (textured) for (const auto &r : hud::g_edges) {
+        if (r.page != tbp || r.tbw != ((c.tex0 >> 14) & 0x3fu) || top / 16 < r.top || bottom / 16 > r.bottom) continue;
+        if (hi / 16 <= r.left_end) { anchor = -1; ++hud::g_moved_left; }
+        else if (lo / 16 >= r.right_start) { anchor = 1; ++hud::g_moved_right; }
+        break;
+    }
+    // from the middle, the left edge or the right edge, a quarter closer to it in 16:9 (g_narrowing). The distances are 1/16 pixels,
+    // well inside a float's exact integers, and the product is cut toward zero: in 16:9 exactly the old integer (x - fixed) * 3 / 4.
     const std::int32_t fixed = anchor < 0 ? ofx : anchor > 0 ? ofx + w16 : ofx + w16 / 2;
     for (int i = 0; i < needed; ++i) {
         out[i] = s.queue[i];
-        out[i].x = static_cast<std::uint32_t>(fixed + (static_cast<std::int32_t>(s.queue[i].x) - fixed) * 3 / 4);
+        out[i].x = static_cast<std::uint32_t>(fixed + static_cast<std::int32_t>(static_cast<float>(static_cast<std::int32_t>(s.queue[i].x) - fixed) * g_narrowing));
+    }
+    if (textured && anchor == 0 && !hud::g_wraps.empty() && hud::g_frame != 1 && !hud::g_play_last && width == 640u && prim >= 3 && prim <= 6) {
+        std::uint32_t u0 = ~0u, u1 = 0, v0 = ~0u, v1 = 0;
+        for (int i = 0; i < needed; ++i)
+            u0 = std::min(u0, s.queue[i].u), u1 = std::max(u1, s.queue[i].u), v0 = std::min(v0, s.queue[i].v), v1 = std::max(v1, s.queue[i].v);
+        for (const hud::WrapRule &r : hud::g_wraps)
+            if (tbp >= r.first && tbp <= r.last && static_cast<int>(u1 - u0) == r.tile_w * 16 && static_cast<int>(v1 - v0) == r.tile_h * 16) {
+                g_wrap_shift = static_cast<std::int32_t>(static_cast<float>(r.period * 16) * g_narrowing);
+                break;
+            }
     }
     return out;
 }
@@ -693,19 +908,17 @@ void local_copy() {
     const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, dbw = static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
     const std::uint32_t ssax = static_cast<std::uint32_t>(pos) & 0x7FFu, ssay = static_cast<std::uint32_t>(pos >> 16) & 0x7FFu;
     const std::uint32_t dsax = static_cast<std::uint32_t>(pos >> 32) & 0x7FFu, dsay = static_cast<std::uint32_t>(pos >> 48) & 0x7FFu;
-    const std::uint32_t dir = static_cast<std::uint32_t>(pos >> 59) & 3u;
     const std::uint32_t rrw = static_cast<std::uint32_t>(reg) & 0xFFFu, rrh = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
+    // TRXPOS.DIR (bits 59..60) selects the GS pixel-transmission scan order for overlapping copies;
+    // it does NOT flip or mirror the copied rectangle (dst(x, y) always receives src(x, y)).
+    // Buffering the source rectangle first already preserves overlap semantics without flipping.
     std::vector<std::uint32_t> pixels(static_cast<std::size_t>(rrw) * rrh);
     for (std::uint32_t y = 0; y < rrh; ++y)
         for (std::uint32_t x = 0; x < rrw; ++x)
             pixels[y * rrw + x] = read_pixel(spsm, sbp, sbw, (ssax + x) & 0x7FFu, (ssay + y) & 0x7FFu);
-    for (std::uint32_t y = 0; y < rrh; ++y) {
-        const std::uint32_t sy = (dir & 2u) ? rrh - 1 - y : y;
-        for (std::uint32_t x = 0; x < rrw; ++x) {
-            const std::uint32_t sx = (dir & 1u) ? rrw - 1 - x : x;
-            write_pixel(dpsm, dbp, dbw, (dsax + x) & 0x7FFu, (dsay + y) & 0x7FFu, pixels[sy * rrw + sx]);
-        }
-    }
+    for (std::uint32_t y = 0; y < rrh; ++y)
+        for (std::uint32_t x = 0; x < rrw; ++x)
+            write_pixel(dpsm, dbp, dbw, (dsax + x) & 0x7FFu, (dsay + y) & 0x7FFu, pixels[y * rrw + x]);
 }
 
 void load_clut(std::uint64_t tex0) {
@@ -1150,6 +1363,46 @@ void transfer(const State &s, std::uint64_t dir) {
 }
 
 // Inlined into the PACKED run (write_packed_run): as a call of its own it cost the ship about 0.15 ms of the drawing thread a frame.
+static void draw_one(const State &s, const Vertex *q, int needed) {
+    if (cpu_raster()) raster::draw(s, q, needed);
+#ifdef PS2_GPU
+    if (gpu_on()) gpu::draw(s, q, needed);
+#endif
+}
+
+// A tile of a wrap_tiles background (wide2d::look): the tile on the part of the screen a 4:3 picture shows, a copy a period to the left
+// on the strip left of it and one a period to the right on the strip right of it, each held there by the scissor (whole pixels: each is
+// drawn by exactly one of the three). The setups are made again for the changed scissor and once more after.
+[[gnu::noinline]] static void draw_wrapped(const State &s, const Vertex *q, int needed) {
+    const std::uint64_t attr = (s.prmodecont & 1u) ? s.prim : ((s.prim & 7u) | (s.prmode & ~7ull));
+    const int ci = static_cast<int>((attr >> 9) & 1u);
+    const std::uint64_t sc = s.ctx[ci].scissor;
+    const int x0 = static_cast<int>(sc & 0x7FFu), x1 = static_cast<int>((sc >> 16) & 0x7FFu);
+    const int width = static_cast<int>((s.ctx[ci].frame >> 16) & 0x3Fu) * 64;
+    // where a 4:3 picture's 0 and 640 lie after narrowing (width / 8 and width * 7 / 8 in 16:9)
+    const int strip = static_cast<int>(static_cast<float>(width) * (1.0f - wide2d::g_narrowing) / 2.0f);
+    const int mid0 = strip, mid1 = width - strip - 1;
+    static State held;  // (the state is large: one copy, not one on the stack per tile)
+    held = s;
+    const auto part = [&](int a, int b, const Vertex *v) {
+        a = std::max(a, x0), b = std::min(b, x1);
+        if (a > b) return;
+        held.ctx[ci].scissor = (sc & ~0x07FF07FFull) | static_cast<std::uint64_t>(a) | (static_cast<std::uint64_t>(b) << 16);
+        ++g_setup_generation;
+        draw_one(held, v, needed);
+    };
+    part(mid0, mid1, q);
+    Vertex copy[3];
+    // one copy a side in 16:9; wider than that (ultrawide), as many periods out as the strip beside the middle needs
+    const int copies = wide2d::g_narrowing < 0.75f && wide2d::g_wrap_shift > 0 ? (strip * 16 + wide2d::g_wrap_shift - 1) / wide2d::g_wrap_shift : 1;
+    for (const int side : {-1, 1})
+        for (int n = 1; n <= copies; ++n) {
+            for (int i = 0; i < needed; ++i) copy[i] = q[i], copy[i].x = static_cast<std::uint32_t>(static_cast<std::int32_t>(q[i].x) + side * n * wide2d::g_wrap_shift);
+            side < 0 ? part(x0, mid0 - 1, copy) : part(mid1 + 1, x1, copy);
+        }
+    ++g_setup_generation;
+}
+
 [[gnu::always_inline]] static inline void kick(bool draw) {
     State &s = g_state;
     const std::uint32_t prim = static_cast<std::uint32_t>(s.prim) & 7u;
@@ -1160,10 +1413,9 @@ void transfer(const State &s, std::uint64_t dir) {
         if (!trace::any() || trace::draw(s, needed)) {
             Vertex narrower[3];
             const Vertex *q = wide2d::g_watch ? wide2d::look(s, prim, needed, narrower) : s.queue;
-            if (cpu_raster()) raster::draw(s, q, needed);
-#ifdef PS2_GPU
-            if (gpu_on()) gpu::draw(s, q, needed);
-#endif
+            if (q != s.queue) fg::placed(q, needed);
+            if (wide2d::g_wrap_shift) [[unlikely]] draw_wrapped(s, q, needed);
+            else draw_one(s, q, needed);
         }
         ++g_primitives;
     }
@@ -1188,6 +1440,44 @@ void transfer(const State &s, std::uint64_t dir) {
     }
 }
 
+// The GS's floats have no infinity and no NaN: an exponent of 255 is a number like the others (2^128 and up), and games use it.
+// Galerians: Ash lays its last picture over the next one with Q = 0x7FFFFFFF and S, T as large, so that S/Q and T/Q come out at
+// 640/1024 and 224/1024; read as IEEE floats those are NaN and the texture is read at the wrong place. A Q that large is a shape
+// whose texture is not in perspective (the same Q at every corner): its S, T and Q are scaled down by 2^64, which keeps S/Q and
+// T/Q exactly. An S or T that large with an ordinary Q is a coordinate far off the texture either way: the largest float.
+[[gnu::noinline]] static void set_large_stq(Vertex &v, std::uint32_t sbits, std::uint32_t tbits, std::uint32_t qbits) {
+    if ((qbits & 0x7F800000u) == 0x7F800000u) {
+        const auto scaled = [](std::uint32_t bits) {  // the GS's value times 2^-64 (an exponent of 0 is zero: the GS has no denormals)
+            const int exponent = static_cast<int>((bits >> 23) & 0xFFu);
+            if (exponent == 0) return 0.0f;
+            const double value = std::ldexp(1.0 + static_cast<double>(bits & 0x7FFFFFu) / 8388608.0, exponent - 127 - 64);
+            return static_cast<float>((bits >> 31) ? -value : value);
+        };
+        v.s = scaled(sbits);
+        v.t = scaled(tbits);
+        v.q = scaled(qbits);
+        return;
+    }
+    const auto clamped = [](std::uint32_t bits) {
+        if ((bits & 0x7F800000u) == 0x7F800000u) return (bits >> 31) ? -std::numeric_limits<float>::max() : std::numeric_limits<float>::max();
+        float f;
+        std::memcpy(&f, &bits, 4);
+        return f;
+    };
+    v.s = clamped(sbits);
+    v.t = clamped(tbits);
+    v.q = clamped(qbits);
+}
+[[gnu::always_inline]] static inline void set_stq(Vertex &v, std::uint32_t sbits, std::uint32_t tbits, std::uint32_t qbits) {
+    if ((sbits & 0x7F800000u) == 0x7F800000u || (tbits & 0x7F800000u) == 0x7F800000u || (qbits & 0x7F800000u) == 0x7F800000u) [[unlikely]] {
+        set_large_stq(v, sbits, tbits, qbits);
+        return;
+    }
+    std::memcpy(&v.q, &qbits, 4);
+    std::memcpy(&v.s, &sbits, 4);
+    std::memcpy(&v.t, &tbits, 4);
+}
+
 [[gnu::always_inline]] static inline void vertex(std::uint32_t x, std::uint32_t y, std::uint32_t z, std::uint8_t f, bool draw) {
     State &s = g_state;
     if (s.count >= 3) s.count = 2;
@@ -1200,10 +1490,8 @@ void transfer(const State &s, std::uint64_t dir) {
     v.g = static_cast<std::uint8_t>(s.rgbaq >> 8);
     v.b = static_cast<std::uint8_t>(s.rgbaq >> 16);
     v.a = static_cast<std::uint8_t>(s.rgbaq >> 24);
-    std::uint32_t qbits = static_cast<std::uint32_t>(s.rgbaq >> 32), sbits = static_cast<std::uint32_t>(s.st), tbits = static_cast<std::uint32_t>(s.st >> 32);
-    std::memcpy(&v.q, &qbits, 4);
-    std::memcpy(&v.s, &sbits, 4);
-    std::memcpy(&v.t, &tbits, 4);
+    const std::uint32_t qbits = static_cast<std::uint32_t>(s.rgbaq >> 32), sbits = static_cast<std::uint32_t>(s.st), tbits = static_cast<std::uint32_t>(s.st >> 32);
+    set_stq(v, sbits, tbits, qbits);
     v.u = static_cast<std::uint32_t>(s.uv) & 0x3FFFu;
     v.v = static_cast<std::uint32_t>(s.uv >> 16) & 0x3FFFu;
     fg::add_vertex(s, s.count - 1);
@@ -1469,9 +1757,7 @@ template <bool Xyzf>
         v.b = b;
         v.a = a;
         const std::uint32_t sbits = static_cast<std::uint32_t>(st), tbits = static_cast<std::uint32_t>(st >> 32);
-        std::memcpy(&v.q, &qbits, 4);
-        std::memcpy(&v.s, &sbits, 4);
-        std::memcpy(&v.t, &tbits, 4);
+        set_stq(v, sbits, tbits, qbits);
         v.u = static_cast<std::uint32_t>(s.uv) & 0x3FFFu;
         v.v = static_cast<std::uint32_t>(s.uv >> 16) & 0x3FFFu;
         fg::add_vertex(s, s.count - 1);
@@ -1567,9 +1853,10 @@ std::atomic<std::uint32_t> g_downloads{0};
 //    sent as a ticket; the drawing thread puts the saved depth back when that upload is the download's rectangle and format and has
 //    had no data yet, and otherwise uploads the real bytes, read from the copy.
 // Only rectangles that are whole pages of PSMZ32, PSMZ16 or PSMZ16S, downloaded in one piece into main memory, on the compute path,
-// where page guards exist (Windows). On by default on Windows since a player's Digital Devil Saga confirmed it (#122: no hang,
-// no touch, same pictures, the frame 9.4 to 5.5 ms); elsewhere guard() says no anyway. PS2_DEPTH_TRIP=0 turns it off (every depth
-// download waits, as before), =1 on; PS2_DEPTH_TRIP_LOG=1 prints what it did once in a while.
+// where page guards exist (Windows, Linux). On by default on Windows since a player's Digital Devil Saga confirmed it (#122: no hang,
+// no touch, same pictures, the frame 9.4 to 5.5 ms); off by default on Linux until it has been checked on more machines (#173);
+// elsewhere guard() says no anyway. PS2_DEPTH_TRIP=0 turns it off (every depth download waits, as before), =1 on;
+// PS2_DEPTH_TRIP_LOG=1 prints what it did once in a while.
 namespace {
 namespace trip {
 #ifdef PS2_GPU
@@ -1578,7 +1865,7 @@ constexpr std::uint32_t kSlots = gpu::kTripSlots;
 bool enabled() {
     static const bool on = [] {
         const char *v = std::getenv("PS2_DEPTH_TRIP");
-        if (!v || !*v) {  // the default: on where page guards exist (read on first use, so switches.txt is seen)
+        if (!v || !*v) {  // the default: on on Windows, off on Linux for now (read on first use, so switches.txt is seen)
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
             return true;
 #else
@@ -1755,45 +2042,65 @@ std::vector<std::uint8_t> fetch(std::uint32_t k, std::uint32_t id) {
     return s.real;
 }
 
-// Makes right every trip pick() chooses (called under g_mutex for each slot that is not free): an armed one is marked as being made
-// right, its real bytes are taken from the drawing thread (waiting for it if need be) with g_mutex released, then written into main
-// memory and the guard dropped; one that another thread is making right is waited for (on its count, not on the mutex). So no thread
-// ever waits for the drawing thread while holding g_mutex.
+// Two trips may share a page at their ends (Digital Devil Saga downloads two depth buffers straight after each other into main memory,
+// neither on a page boundary). A shared page can only be opened once the bytes of every trip on it are in place, so trips that share
+// pages, directly or through others, are made right together: a group.
+bool share_pages(const Armed &a, const Armed &b) { return a.page_lo < b.page_hi && b.page_lo < a.page_hi; }
+
+// Makes right every trip pick() chooses, with its whole group (called under g_mutex for each slot that is not free): the armed ones
+// are marked as being made right, their real bytes are taken from the drawing thread (waiting for it if need be) with g_mutex
+// released, then all of them are written into main memory and their guards dropped at once. A group another thread is making right
+// is waited for (on its count, not on the mutex). So no thread ever waits for the drawing thread while holding g_mutex.
 template <class Pick>
 void resolve(Pick pick) {
     for (;;) {
         std::uint32_t mine[kSlots], ids[kSlots], n = 0, theirs = kSlots, seen = 0;
         {
             std::lock_guard lock(g_mutex);
-            for (std::uint32_t k = 0; k < kSlots; ++k) {
-                Armed &a = g_armed[k];
-                const std::uint32_t state = a.state.load();
-                if (state == kFree || !pick(a)) continue;
-                if (state == kArmed) {
-                    a.state.store(kResolving);
-                    ids[n] = a.id.load();
-                    mine[n++] = k;
-                } else if (theirs == kSlots) {
-                    theirs = k;
-                    seen = a.freed.load();
+            bool in[kSlots] = {};
+            for (std::uint32_t k = 0; k < kSlots; ++k) in[k] = g_armed[k].state.load() != kFree && pick(g_armed[k]);
+            for (bool grew = true; grew;) {  // the groups of the picked ones
+                grew = false;
+                for (std::uint32_t k = 0; k < kSlots; ++k) {
+                    if (in[k] || g_armed[k].state.load() == kFree) continue;
+                    for (std::uint32_t j = 0; j < kSlots && !in[k]; ++j) in[k] = in[j] && share_pages(g_armed[j], g_armed[k]);
+                    grew = grew || in[k];
                 }
+            }
+            for (std::uint32_t k = 0; k < kSlots && theirs == kSlots; ++k)
+                if (in[k] && g_armed[k].state.load() == kResolving) {
+                    theirs = k;
+                    seen = g_armed[k].freed.load();
+                }
+            // While another thread makes a group right, take nothing: a trip that shares its pages is in that group and its thread's.
+            for (std::uint32_t k = 0; k < kSlots && theirs == kSlots; ++k) {
+                Armed &a = g_armed[k];
+                if (!in[k]) continue;
+                a.state.store(kResolving);
+                ids[n] = a.id.load();
+                mine[n++] = k;
             }
         }
         if (!n && theirs == kSlots) return;
-        for (std::uint32_t i = 0; i < n; ++i) {
-            const std::vector<std::uint8_t> real = fetch(mine[i], ids[i]);
+        if (n) {
+            std::vector<std::uint8_t> real[kSlots];
+            for (std::uint32_t i = 0; i < n; ++i) real[i] = fetch(mine[i], ids[i]);
             std::lock_guard lock(g_mutex);
-            Armed &a = g_armed[mine[i]];
-            std::uint8_t *lo = a.lo.load(), *hi = a.hi.load();
-            queue::guard(a.page_lo, static_cast<std::size_t>(a.page_hi - a.page_lo), false);
-            if (real.size() == static_cast<std::size_t>(hi - lo)) std::memcpy(lo, real.data(), real.size());
-            a.state.store(kFree);
-            g_armed_count.fetch_sub(1);
-            g_counts.resolved.fetch_add(1);
-            a.freed.fetch_add(1);
-            queue::notify(a.freed);
-        }
-        if (theirs != kSlots) {
+            for (std::uint32_t i = 0; i < n; ++i) {
+                const Armed &a = g_armed[mine[i]];
+                queue::guard(a.page_lo, static_cast<std::size_t>(a.page_hi - a.page_lo), false);
+            }
+            for (std::uint32_t i = 0; i < n; ++i) {
+                Armed &a = g_armed[mine[i]];
+                std::uint8_t *lo = a.lo.load(), *hi = a.hi.load();
+                if (real[i].size() == static_cast<std::size_t>(hi - lo)) std::memcpy(lo, real[i].data(), real[i].size());
+                a.state.store(kFree);
+                g_armed_count.fetch_sub(1);
+                g_counts.resolved.fetch_add(1);
+                a.freed.fetch_add(1);
+                queue::notify(a.freed);
+            }
+        } else {
             if (queue::role() == queue::Role::Vu) queue::outbox().flush();  // its held batch may hold the download the other thread waits for
             Armed &a = g_armed[theirs];
             for (std::uint32_t f = a.freed.load(); f == seen; f = a.freed.load()) queue::wait(a.freed, f, queue::Wait::Download);
@@ -1841,16 +2148,21 @@ bool arm(const DownloadKey &key, std::uint8_t *data, std::uint32_t qwords) {
     const auto meets = [&](const Armed &a) { return a.page_lo < page_hi && page_lo < a.page_hi; };
     // the same bytes again: the new download overwrites all of them, so the old ones are never seen; it takes the old one's slot
     const auto same = [&](const Armed &a) { return a.state.load() == kArmed && a.lo.load() == lo && a.hi.load() == hi; };
+    // In the way: a trip whose bytes this download overwrites in part, or one on these pages that is being made right (that thread
+    // opens its pages when it is done). One that only shares a page at the ends, with bytes of its own, stays: the two are a group.
+    const auto in_way = [&](const Armed &a) {
+        return meets(a) && !same(a) && ((a.lo.load() < hi && lo < a.hi.load()) || a.state.load() == kResolving);
+    };
     for (bool full = false;;) {
         // Trips in the way are made right first, with g_mutex released (only this thread arms, so they stay so).
-        resolve([&](const Armed &a) { return full || (meets(a) && !same(a)); });
+        resolve([&](const Armed &a) { return full || in_way(a); });
         std::lock_guard lock(g_mutex);
         std::uint32_t slot = kSlots;
         bool busy = false;
         for (std::uint32_t k = 0; k < kSlots; ++k) {
             const Armed &a = g_armed[k];
             if (same(a)) slot = k;
-            else if (a.state.load() != kFree && meets(a)) busy = true;  // another thread began to make it right meanwhile
+            else if (a.state.load() != kFree && in_way(a)) busy = true;  // another thread began to make it right meanwhile
         }
         if (busy) continue;
         for (std::uint32_t k = 0; k < kSlots && slot == kSlots; ++k)
@@ -1932,7 +2244,8 @@ bool trip_restore(const TripTicket &ticket, std::uint32_t qwc) {
                       ((buf >> 56) & 0x3Fu) == ((s.buf >> 24) & 0x3Fu) && ((pos >> 32) & 0x7FFu) == (s.pos & 0x7FFu) && ((pos >> 48) & 0x7FFu) == ((s.pos >> 16) & 0x7FFu) &&
                       (reg & 0xFFFu) == (s.reg & 0xFFFu) && ((reg >> 32) & 0xFFFu) == ((s.reg >> 32) & 0xFFFu);
     if (!same || !gpu::trip_restore(ticket.slot % trip::kSlots, s.first, s.bytes)) return false;
-    g_transfer.active = false;
+    // g_transfer stays as it is: an upload on this path (the card's) hands its data to gpu::image_data, which does not count x and y,
+    // so after a whole upload the transfer is still active until the next TRXDIR, and a save state must say the same either way.
     trip::g_counts.restored.fetch_add(1);
     trip::report();
     return true;
@@ -2209,6 +2522,7 @@ double gpu_busy_ms() {
 }
 
 DisplayRegs display_regs() { return DisplayRegs{g_pmode, g_smode2, {g_dispfb[0], g_dispfb[1]}, {g_display[0], g_display[1]}}; }
+bool half_height() { return (g_smode2 & 3u) == 3u; }
 
 bool present() { return present(display_regs()); }
 
@@ -2318,7 +2632,7 @@ bool copy_frame(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uin
         return true;
     }
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
-    const bool blend = (r.smode2 & 3u) == 3u && !weave_off;
+    const bool blend = (r.smode2 & 3u) == 3u && !weave_off && !ps2::motion_blur_off();
     for (std::size_t i = 0; i < rgba.size(); ++i) {
         const std::uint32_t c = rgba[i];
         if (blend) rgba[i] = (c & previous[i]) + (((c ^ previous[i]) & 0xFEFEFEFEu) >> 1);
@@ -2698,3 +3012,6 @@ void state(ps2::state::Stream &s) {
 }
 
 }
+
+// read by the quick menu's labels (another thread: a value one picture old is as good)
+bool ps2::half_height_picture() { return ps2::gs::half_height(); }

@@ -4,6 +4,8 @@ import os
 import shutil
 import struct
 import sys
+import tempfile
+import zlib
 import zipfile
 
 SECTOR = 2048
@@ -217,15 +219,36 @@ def open_source(source):
     return open(source, 'rb')
 
 
-def to_iso(source, target):
+def to_iso(source, target, raw_crc=None, data_crc=None):
     """Write `source` as a plain .iso with 2048-byte sectors. A CD dumped with 2352-byte sectors has the data cut out of every
     sector (the data track only: the copy ends at the first sector without the sync pattern, e.g. where audio tracks begin);
     anything else is copied as it is. The file appears only when the whole copy worked."""
-    part = target + '.part'
+    fd, part = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(target)), prefix=os.path.basename(target) + '.', suffix='.part')
     try:
-        with open_source(source) as src, open(part, 'wb') as dst:
+        with os.fdopen(fd, 'wb') as dst, open_source(source) as src:
             first = src.read(RAW_SECTOR)
-            if len(first) < RAW_SECTOR or first[:12] != SYNC:
+            if raw_crc is not None:
+                # The single-track XA release includes error-correction bytes outside the 2048-byte payload.
+                # A drive may regenerate those bytes. In that case the normalized data can still match.
+                raw_sum = data_sum = 0
+                block = first + src.read(RAW_SECTOR * 511)
+                while block:
+                    if len(block) % RAW_SECTOR:
+                        raise ValueError('The BIN ends in a partial CD sector.')
+                    raw_sum = zlib.crc32(block, raw_sum)
+                    normalized = bytearray()
+                    for pos in range(0, len(block), RAW_SECTOR):
+                        if block[pos:pos+12] != SYNC or block[pos+15] != 2:
+                            raise ValueError('The BIN contains a sector outside the expected MODE2/2352 data track.')
+                        # This disc also has XA Form 2 sectors. The ISO view keeps their first 2048 payload bytes.
+                        normalized.extend(block[pos+24:pos+24+SECTOR])
+                    data_sum = zlib.crc32(normalized, data_sum)
+                    dst.write(normalized)
+                    block = src.read(RAW_SECTOR * 512)
+                print(f'CD CRC32 {raw_sum:08x}, normalized data CRC32 {data_sum:08x}', flush=True)
+                if raw_sum != raw_crc and data_sum != data_crc:
+                    raise ValueError(f'The BIN has CRC32 {raw_sum:08x} and its data has CRC32 {data_sum:08x}. Select the matching USA CUE and BIN or an equivalent ISO.')
+            elif len(first) < RAW_SECTOR or first[:12] != SYNC:
                 dst.write(first)
                 shutil.copyfileobj(src, dst, 1 << 24)
             else:
@@ -247,6 +270,8 @@ def main():
     parser.add_argument('command', choices=['info', 'list', 'extract', 'modules', 'iso'])
     parser.add_argument('image')
     parser.add_argument('destination', nargs='?')
+    parser.add_argument('--raw-crc32', type=lambda value: int(value, 16), help='expected single-track Mode 2 BIN checksum')
+    parser.add_argument('--data-crc32', type=lambda value: int(value, 16), help='accepted checksum of the normalized data track')
     parser.add_argument('patterns', nargs='*', help='paths or globs to extract, everything below --limit if omitted')
     parser.add_argument('--limit', type=int, default=64, help='MiB; larger files stay in the image unless named')
     args = parser.parse_args()
@@ -254,7 +279,11 @@ def main():
         # iso <source> <target.iso>: source is an .iso, .bin, .img, .cue or a .zip holding one (follows upstream 0d72093)
         if not args.destination:
             parser.error('iso needs the .iso file to write')
-        to_iso(args.image, args.destination)
+        try:
+            to_iso(args.image, args.destination, args.raw_crc32, args.data_crc32)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            sys.exit(2)
         return
     image = Image(args.image)
     if args.command == 'info':

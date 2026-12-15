@@ -22,6 +22,7 @@ struct Press {
     std::uint32_t frames;
     std::uint16_t buttons;
     std::uint8_t stick = 0;
+    std::uint8_t pad = 0;  // 0-3: the host pad the press is for (--press p2:...); pad 0 without the prefix
 };
 
 struct Patch {
@@ -29,6 +30,10 @@ struct Patch {
     std::uint8_t bytes;
     std::uint32_t address;
     std::uint64_t value;
+};
+
+struct AspectWord {
+    std::uint32_t address, original, wide;
 };
 
 struct AxisPress {
@@ -44,6 +49,20 @@ struct Options {
     bool trace_threads = false;
     bool pal = true;
     std::atomic<bool> widescreen{false};  // 16:9; the quick menu can switch it while the game runs (generated.hpp, widescreen_on)
+    // Ultrawide: in widescreen, a game whose widescreen patch scales its projection by the picture shape (generated.hpp,
+    // widescreen_scale) fills the screen's own shape, from 4:3 up to 32:9, instead of 16:9. screen_aspect is that shape: the window's
+    // (the renderer keeps it as the window changes size), or --screen-aspect in a headless run.
+    std::atomic<bool> ultrawide{false};
+    std::atomic<float> screen_aspect{16.0f / 9.0f};
+    // Motion blur: off leaves out a game's own blur where a patch switches it (generated.hpp, motion_blur_off) and shows each
+    // half-height field as it is, not blended with the one before (video.hpp). The quick menu can switch it while the game runs.
+    std::atomic<bool> motion_blur{true};
+    // Free camera: on lets the right stick turn a game's camera where a patch hooks its look-at (generated.hpp, look_at, and the look
+    // lines that keep the game's own use of the stick out and turn its moves with the camera); off keeps the game's own camera and
+    // controls. Experimental, so off until --free-camera or keys.ini's free_camera = on turns it on (--no-free-camera keeps it off,
+    // free_camera_off). The quick menu can switch it while the game runs.
+    std::atomic<bool> free_camera{false};
+    bool free_camera_off = false;
     std::atomic<int> fps_counter{0};      // on the screen: 0 nothing, 1 the frame rates, 2 the rates and a graph of frame times (video.hpp)
     std::atomic<int> vsync{0};            // 0 fast, 1 on, 2 off (video.hpp, set_vsync)
     // HDR output (gpu.cpp, read at every picture): on uses the screen's HDR mode when Windows has it on for the window's screen (Direct3D 12).
@@ -72,6 +91,7 @@ struct Options {
     std::vector<Press> presses;
     std::vector<AxisPress> axis_presses;
     std::vector<Patch> patches;
+    std::vector<AspectWord> aspect_words;
     std::function<void()> on_vblank;
     // Called about every 20 ms by the game's own thread while it waits for something long (a live translation, ee_live.cpp). Set by a window run
     // that has the game on the window thread (--frames-dir, PS2_ONE_THREAD): that thread must go on taking window messages, or Windows marks the
@@ -192,11 +212,14 @@ bool copy_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uin
 bool parse_press(const std::string &spec, Press &press);
 bool parse_axis(const std::string &spec, AxisPress &press);
 bool load_patches(const std::string &path);
+void load_aspect_words(const std::string &path);
 double gpu_busy_ms();
 void browser_yield();
 std::uint64_t frames_run();
 std::uint64_t primitives_drawn();
-// pad 0 is the first controller port, pad 1 the second, which starts unplugged
+// pad 0 is the first controller port, pad 1 the second, which starts unplugged. With PS2_MULTITAP=1, pad_count() is 4 and the
+// pads fill the first port's four multitap slots; pad 1 also answers the second port's first slot.
+int pad_count();
 void set_pad_buttons(std::uint16_t pressed, int pad = 0);
 void set_pad_axis(int axis, std::uint8_t value, int pad = 0);
 void set_pad_pressure(int button, std::uint8_t value, int pad = 0);

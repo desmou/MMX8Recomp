@@ -29,6 +29,7 @@ struct Result {
     std::size_t programs = 0;      // programs written, jump targets included
     std::size_t jump_targets = 0;  // of them, programs that no input named but an input jumps to
     std::size_t skipped = 0;       // left to the interpreter (too many pipeline states)
+    std::size_t embedded_only = 0; // VU0 return targets compiled inside the programs that call them
     std::vector<std::uint64_t> keys;
 };
 

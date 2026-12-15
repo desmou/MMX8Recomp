@@ -197,7 +197,11 @@ std::string with_button_prompts(const std::string &file_text, int prompts) {
 std::string with_hdr_peak(const std::string &file_text, int nits) {
     return with_line(file_text, "hdrpeak", "hdr_peak = " + (nits > 0 ? std::to_string(nits) : std::string("off")));
 }
-std::string with_widescreen(const std::string &file_text, bool on) { return with_line(file_text, "widescreen", std::string("widescreen = ") + (on ? "on" : "off")); }
+std::string with_widescreen(const std::string &file_text, int shape) {
+    return with_line(file_text, "widescreen", std::string("widescreen = ") + (shape == 2 ? "ultrawide" : shape == 1 ? "on" : "off"));
+}
+std::string with_motion_blur(const std::string &file_text, bool on) { return with_line(file_text, "motionblur", std::string("motion_blur = ") + (on ? "on" : "off")); }
+std::string with_free_camera(const std::string &file_text, bool on) { return with_line(file_text, "freecamera", std::string("free_camera = ") + (on ? "on" : "off")); }
 std::string with_sharp_2d(const std::string &file_text, int sharp) { return with_line(file_text, "sharp2d", std::string("sharp_2d = ") + sharp_2d_word(sharp)); }
 
 bool is_reserved(int input) {
@@ -327,7 +331,22 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             const std::string v = squash(value);
             if (v == "on" || v == "1" || v == "yes" || v == "169") config.widescreen = 1;
             else if (v == "off" || v == "0" || v == "no" || v == "43") config.widescreen = 0;
-            else bad("widescreen is on or off, ignored");
+            else if (v == "ultrawide" || v == "2" || v == "fill") config.widescreen = 2;
+            else bad("widescreen is on, off or ultrawide, ignored");
+            continue;
+        }
+        if (name == "motionblur") {
+            const std::string v = squash(value);
+            if (v == "on" || v == "1" || v == "yes") config.motion_blur = 1;
+            else if (v == "off" || v == "0" || v == "no") config.motion_blur = 0;
+            else bad("motion_blur is on or off, ignored");
+            continue;
+        }
+        if (name == "freecamera") {
+            const std::string v = squash(value);
+            if (v == "on" || v == "1" || v == "yes") config.free_camera = 1;
+            else if (v == "off" || v == "0" || v == "no") config.free_camera = 0;
+            else bad("free_camera is on or off, ignored");
             continue;
         }
         if (name == "stickdeadzone") {
@@ -498,9 +517,19 @@ std::string default_file_text() {
         "# second later). The quick menu (F1) writes it here. The environment variable PS2_FPS, when it is set, wins over this line.\n"
         "# fps = off\n"
         "\n# The picture shape: on fills a 16:9 screen (a game with a widescreen patch built in shows more at the sides, and the 2D it\n"
-        "# draws over its 3D keeps its own shape in the middle; screens with no 3D and films stay 4:3), off is the console's 4:3. The\n"
-        "# quick menu (F1) switches it while you play and writes it here. --widescreen wins over off.\n"
+        "# draws over its 3D keeps its own shape in the middle; screens with no 3D and films stay 4:3), off is the console's 4:3, and\n"
+        "# ultrawide fills the window's own shape up to 32:9 where the game's patch allows it (16:9 elsewhere). The quick menu (F1)\n"
+        "# switches it while you play and writes it here. --widescreen and --ultrawide win over off.\n"
         "# widescreen = off\n"
+        "\n# Motion blur: on (the default) keeps a game's own blur, and blends each half-height picture (a game that draws for an\n"
+        "# interlaced TV) with the one before; off leaves out the blur where the game's build has a patch for it, and shows each picture\n"
+        "# as it is, so whatever moves stays sharp. The quick menu (F1) switches it while you play and writes it here. --no-motion-blur\n"
+        "# wins over on.\n"
+        "# motion_blur = on\n"
+        "\n# Free camera (experimental, off by default): on lets the right stick turn the camera of a game whose build hooks it, and\n"
+        "# the game's moves follow it where the build says how (R3 puts the game's camera back); off keeps the game's own camera and\n"
+        "# right stick. The quick menu (F1) switches it while you play and writes it here. --no-free-camera wins over on.\n"
+        "# free_camera = off\n"
         "\n# How pictures wait for the screen. fast: the newest picture at each refresh, with no tearing and no waiting (the default).\n"
         "# on: every picture waits for a refresh (the steadiest motion, a little more delay). off: each picture at once (the least\n"
         "# delay, and a tear line can show). The quick menu (F1) switches it while you play and writes it here.\n"

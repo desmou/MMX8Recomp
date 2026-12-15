@@ -39,6 +39,7 @@
 #endif
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -73,6 +74,8 @@ bool frame_capture_requested(std::uint64_t frame) {
 // What the game's controller port gets: the pad state of one port as the host tells it. The host (window thread) writes g_pad_in at any
 // time; the emulation takes it over once per frame (latch_pads), so a run is the same however the host's timing falls. The recording
 // (quick_keys.inc) notes what was taken over.
+constexpr int kPads = 4;  // the host's controllers; the second pair fills a multitap's slots when PS2_MULTITAP=1
+
 struct PadSample {
     std::uint16_t buttons = 0;
     std::uint8_t axes[4] = {0x80, 0x80, 0x80, 0x80};  // right x, right y, left x, left y (as set_pad_axis numbers them)
@@ -87,7 +90,7 @@ struct PadSample {
 namespace quick {
 // Called by vblank with the pad state the host asked for; a recording notes it, a replay replaces it by the recorded one. `apply` is the
 // set of ports (bit 0 = port 1) that must be given to the game: the ones the host changed, and all of them at the first frame.
-void pads_hook(PadSample (&pads)[2], unsigned &apply);
+void pads_hook(PadSample (&pads)[kPads], unsigned &apply);
 // every frame: the checkpoints of a recording or a replay
 void frame_check();
 bool vblank_tick();
@@ -199,6 +202,7 @@ void refill(Cpu &c) {
 // pictures a game counts in fields drifted against its own sound stream by about a millisecond a second.
 std::uint64_t frame_cycles(std::uint64_t field) {
     if (g_options.pal) return kEeClock / 50u;
+    if (disc::movie_exact_30() && film_playing()) return kEeClock / 60u;
     constexpr std::uint64_t num = kEeClock * 1001u, den = 60000u;
     const std::uint64_t phase = field % 5u;  // num * 5 / den is whole, so the pattern repeats every five fields
     return (phase + 1u) * num / den - phase * num / den;
@@ -218,6 +222,7 @@ void dump_frame() {
         std::fwrite(px, 1, 3, f);
     }
     std::fclose(f);
+    std::fprintf(stderr, "[capture] frame %llu at EE cycle %llu\n", static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(now()));
 }
 
 void apply_presses() {
@@ -225,16 +230,23 @@ void apply_presses() {
     std::uint64_t last = 0;
     for (const Press &p : g_options.presses) last = std::max<std::uint64_t>(last, p.frame + p.frames);
     if (!g_options.presses.empty() && g_frames <= last) {
-        std::uint16_t mask = 0;
-        std::uint8_t stick = 0;
-        for (const Press &p : g_options.presses)
-            if (g_frames >= p.frame && g_frames < p.frame + p.frames) {
-                mask |= p.buttons;
-                stick |= p.stick;
-            }
-        set_pad_buttons(mask, 0);
-        set_pad_axis(2, (stick & 4u) ? 0x00 : (stick & 8u) ? 0xFF : 0x80, 0);
-        set_pad_axis(3, (stick & 1u) ? 0x00 : (stick & 2u) ? 0xFF : 0x80, 0);
+        std::uint16_t masks[kPads] = {};
+        std::uint8_t sticks[kPads] = {};
+        bool scripted[kPads] = {};
+        for (const Press &p : g_options.presses) {
+            if (p.pad < 0 || p.pad >= kPads) continue;
+            scripted[p.pad] = true;  // the pad is released between its presses too, not left holding the last one
+            if (g_frames < p.frame || g_frames >= p.frame + p.frames) continue;
+            masks[p.pad] |= p.buttons;
+            sticks[p.pad] |= p.stick;
+        }
+        for (int pad = 0; pad < kPads; ++pad) {
+            if (!scripted[pad]) continue;
+            set_pad_connected(pad, true);  // a pad a script presses is plugged in for the whole run
+            set_pad_buttons(masks[pad], pad);
+            set_pad_axis(2, (sticks[pad] & 4u) ? 0x00 : (sticks[pad] & 8u) ? 0xFF : 0x80, pad);
+            set_pad_axis(3, (sticks[pad] & 1u) ? 0x00 : (sticks[pad] & 2u) ? 0xFF : 0x80, pad);
+        }
     }
     if (!g_options.axis_presses.empty()) {
         // Outside a hold the stick rests; within one it takes the given tilt.
@@ -246,30 +258,31 @@ void apply_presses() {
 }
 
 std::mutex g_pad_lock;
-PadSample g_pad_in[2];
+PadSample g_pad_in[kPads];
+PadSample g_pad_taken;  // port 1 as the game was last given it (latch_pads; a replay's own): what the free camera reads (look_at)
 unsigned g_pad_dirty = 0;  // ports whose state the host changed since the last frame
 
 void pad_init() {
     static const bool once = [] {
-        g_pad_in[0].connected = true;  // port 1 is plugged in from the start (g_plugged in sio2.cpp), port 2 is not
+        g_pad_in[0].connected = true;  // port 1 is plugged in from the start (g_plugged in sio2.cpp), the other pad slots are not
         return true;
     }();
     (void)once;
 }
 
 void latch_pads() {
-    PadSample pads[2];
+    PadSample pads[kPads];
     unsigned apply;
     {
         std::lock_guard<std::mutex> hold(g_pad_lock);
         pad_init();
-        pads[0] = g_pad_in[0];
-        pads[1] = g_pad_in[1];
+        for (int p = 0; p < kPads; ++p) pads[p] = g_pad_in[p];
         apply = g_pad_dirty;
         g_pad_dirty = 0;
     }
     quick::pads_hook(pads, apply);
-    for (int p = 0; p < 2; ++p) {
+    g_pad_taken = pads[0];
+    for (int p = 0; p < pad_count(); ++p) {
         if (!(apply & (1u << p))) continue;
         iop::sio2::set_buttons(p, pads[p].buttons);
         for (int a = 0; a < 4; ++a) iop::sio2::set_axis(p, a, pads[p].axes[a]);
@@ -312,6 +325,11 @@ void program_after_load();
 
 void apply_patches(bool boot) {
     if (g_other_program) return;   // the patches are for the boot program's memory
+    for (const AspectWord &p : g_options.aspect_words) {
+        const auto current = ld32(p.address);
+        const auto wanted = g_options.widescreen.load(std::memory_order_relaxed) ? p.wide : p.original;
+        if (current != wanted && (current == p.original || current == p.wide)) st32(p.address, wanted);
+    }
     for (const Patch &p : g_options.patches) {
         if (boot ? p.place == 1 : p.place == 0) continue;
         switch (p.bytes) {
@@ -590,13 +608,179 @@ void set_video_fps(std::uint32_t fps) { gs::fg::set_target(static_cast<int>(std:
 std::uint32_t video_fps() { return static_cast<std::uint32_t>(gs::fg::target()); }
 std::uint32_t video_scale() { return g_video_scale.load(std::memory_order_relaxed); }
 bool widescreen_on() { return g_options.widescreen.load(std::memory_order_relaxed); }
+bool motion_blur_off() { return !g_options.motion_blur.load(std::memory_order_relaxed); }
 void set_film_playing(bool on) { g_film_playing.store(on, std::memory_order_relaxed); }
 bool film_playing() { return g_film_playing.load(std::memory_order_relaxed); }
-void set_flat_picture(bool on) { g_flat_picture.store(on, std::memory_order_relaxed); }
-bool picture_wide() {
-    return widescreen_on() && !g_film_playing.load(std::memory_order_relaxed) && !g_flat_picture.load(std::memory_order_relaxed);
+double field_rate() {
+    if (g_options.pal) return 50.0;
+    return disc::movie_exact_30() && film_playing() ? 60.0 : 60000.0 / 1001.0;
 }
-float picture_aspect() { return picture_wide() ? 16.0f / 9.0f : 4.0f / 3.0f; }
+void set_flat_picture(bool on) { g_flat_picture.store(on, std::memory_order_relaxed); }
+// The narrowing the game's 3D was last set up with (widescreen_scale gave it out), 0 while the game has not asked for one.
+std::atomic<float> g_scale_used{0.0f};
+constexpr float kWidest = 32.0f / 9.0f;  // ultrawide fills the screen up to this shape
+// 4:3 over the picture shape wanted now: 1 in 4:3, 3/4 in 16:9 (exactly), in ultrawide the screen's own shape from 4:3 to 32:9
+float narrowing_wanted() {
+    if (!widescreen_on()) return 1.0f;
+    if (!g_options.ultrawide.load(std::memory_order_relaxed)) return 0.75f;
+    const float shape = g_options.screen_aspect.load(std::memory_order_relaxed);
+    if (!(shape > 0.0f) || !std::isfinite(shape)) return 0.75f;
+    const float k = static_cast<float>(4.0 / (3.0 * std::clamp(static_cast<double>(shape), 4.0 / 3.0, static_cast<double>(kWidest))));
+    return std::fabs(k - 0.75f) < 1e-4f ? 0.75f : k;  // a 16:9 screen gets 16:9's own value
+}
+std::uint32_t widescreen_scale(std::uint32_t bits) {
+    const float k = narrowing_wanted();
+    if (g_scale_used.exchange(k, std::memory_order_relaxed) != k && k < 1.0f && k != 0.75f)
+        std::fprintf(stderr, "[video] picture shape %.3f:1 (ultrawide)\n", 4.0 / (3.0 * k));
+    float value;
+    std::memcpy(&value, &bits, 4);
+    value *= k;
+    std::memcpy(&bits, &value, 4);
+    return bits;
+}
+std::uint32_t widescreen_widen(std::uint32_t bits) {
+    const float used = g_scale_used.load(std::memory_order_relaxed);
+    const float k = used > 0.0f ? used : narrowing_wanted();
+    if (k == 1.0f) return bits;
+    float value;
+    std::memcpy(&value, &bits, 4);
+    value /= k;
+    std::memcpy(&bits, &value, 4);
+    return bits;
+}
+bool ultrawide_possible() { return g_scale_used.load(std::memory_order_relaxed) > 0.0f; }
+
+// The free camera: how far the player has turned the game's camera with the right stick (look_at), kept from frame to frame and from one
+// of the game's cameras to the next. The stick turns it around the point the camera looks at (left and right) and raises or lowers it (up:
+// it looks up); R3 puts the game's camera back. It reads port 1 as the game was given it (g_pad_taken), so a recorded run replays the same.
+// What a game's camera file tells it (recomp/codegen.hpp, kToggleLookPlay and the rest): it works only while the player has control
+// (look_play), not in the game's own scenes; while it works the game's own use of the stick is hidden from the game (look_hide), and R3
+// too when it puts the camera back (look_key); the yaw the game moves the player by gets the turn (look_yaw), so the stick and the d-pad
+// move the player as the turned camera shows; and with the game's sticks swapped it reads the left stick (look_stick).
+// Off (g_options.free_camera) leaves the game's camera and controls alone and forgets the turn.
+struct FreeCamera {
+    float turn = 0.0f, tilt = 0.0f;               // radians around the vertical, radians up or down
+    std::uint64_t frame = 0;                      // the frame the stick was last read at
+    bool r3 = false;                              // R3 held at that frame
+    bool r3_ours = false;                         // R3 was pressed while turned: it put the camera back and the game does not see it
+    std::uint64_t r3_until = 0;                   // ... until this frame (a few after R3 is let go: the game reads the pad a little later)
+    bool play = true;                             // the player has control (look_play; true for a game that does not say)
+    bool left = false;                            // the game turns its camera with the left stick (look_stick)
+    std::uint32_t eye = kRamSize;                 // the eye look_at moved and look_at_end puts back (kRamSize: none)
+    float saved[4] = {};
+} g_free_camera;
+
+bool free_camera_works() { return g_options.free_camera.load(std::memory_order_relaxed) && g_free_camera.play; }
+bool free_camera_turned() { return g_free_camera.turn != 0.0f || g_free_camera.tilt != 0.0f; }
+
+void free_camera_read() {
+    FreeCamera &f = g_free_camera;
+    if (f.frame == g_frames) return;
+    const std::uint64_t frames = f.frame && g_frames > f.frame ? std::min<std::uint64_t>(g_frames - f.frame, 4) : 1;
+    f.frame = g_frames;
+    const auto tilt_of = [](std::uint8_t v) {
+        const int d = static_cast<int>(v) - 0x80;
+        return std::abs(d) <= 12 ? 0.0f : std::clamp((d - (d > 0 ? 12 : -12)) / 115.0f, -1.0f, 1.0f);
+    };
+    const int stick = f.left ? 2 : 0;  // axes 0 and 1: the right stick; 2 and 3: the left
+    const float x = tilt_of(g_pad_taken.axes[stick]), y = tilt_of(g_pad_taken.axes[stick + 1]);  // y: up is less than 0
+    const bool r3 = (g_pad_taken.buttons & 4u) != 0;
+    if (r3 && !f.r3 && free_camera_turned()) {  // R3 pressed while turned: the game's camera back, and the press is ours
+        f.turn = f.tilt = 0.0f;
+        f.r3_ours = true;
+    }
+    if (!r3 && f.r3 && f.r3_ours) {
+        f.r3_ours = false;
+        f.r3_until = g_frames + 4;
+    }
+    f.r3 = r3;
+    if (f.r3_ours) return;  // (the stick waits until R3 is let go)
+    const float n = static_cast<float>(frames);
+    constexpr float kPi = 3.14159265f;
+    f.turn += x * std::fabs(x) * (2.5f * kPi / 180.0f) * n;  // up to 150 degrees a second
+    if (f.turn > kPi) f.turn -= 2.0f * kPi;
+    if (f.turn < -kPi) f.turn += 2.0f * kPi;
+    f.tilt += y * std::fabs(y) * (1.5f * kPi / 180.0f) * n;  // up: the eye goes down, to look up
+}
+
+void look_at(std::uint32_t eye, std::uint32_t target, std::uint32_t below) {
+    FreeCamera &f = g_free_camera;
+    f.eye = kRamSize;
+    if (!g_options.free_camera.load(std::memory_order_relaxed)) {  // off: the game's camera, and on again from it
+        f.turn = f.tilt = 0.0f;
+        f.r3_ours = false;
+        return;
+    }
+    if (!f.play) return;  // the game's own scene: its camera, and the turn again after it
+    free_camera_read();
+    if (!free_camera_turned()) return;
+    eye &= 0x1FFFFFFFu;
+    target &= 0x1FFFFFFFu;
+    if (eye > kRamSize - 16 || target > kRamSize - 16 || (eye & 3u) || (target & 3u)) return;
+    float e[4], t[4];
+    std::memcpy(e, g_ram + eye, 16);
+    std::memcpy(t, g_ram + target, 16);
+    const double dx = e[0] - t[0], dy = e[1] - t[1], dz = e[2] - t[2];
+    const double across = std::hypot(dx, dz), distance = std::hypot(across, dy);
+    if (!(distance > 1e-3) || !std::isfinite(distance)) return;
+    // The game's own angles, then the player's on them (y is up in Galerians: Ash; a game with y down would only tilt the other way)
+    const double turn = std::atan2(dx, dz) + f.turn;
+    const double own = std::atan2(dy, across);
+    const double limit = std::max(1.45, std::fabs(own));  // about 83 degrees from level, or the game's own if steeper
+    // Not below the floor: the eye stays no lower than `below` under the target (or the game's own, if lower)
+    const double floor = below && distance > below ? std::min(own, std::asin(-static_cast<double>(below) / distance)) : -limit;
+    const double tilt = std::clamp(own + f.tilt, std::max(-limit, floor), limit);
+    f.tilt = static_cast<float>(tilt - own);  // (what is past the limit is dropped: the stick turns back at once)
+    std::memcpy(f.saved, e, 16);
+    e[0] = static_cast<float>(t[0] + distance * std::cos(tilt) * std::sin(turn));
+    e[1] = static_cast<float>(t[1] + distance * std::sin(tilt));
+    e[2] = static_cast<float>(t[2] + distance * std::cos(tilt) * std::cos(turn));
+    std::memcpy(g_ram + eye, e, 16);
+    f.eye = eye;
+}
+
+void look_at_end() {
+    FreeCamera &f = g_free_camera;
+    if (f.eye >= kRamSize) return;
+    std::memcpy(g_ram + f.eye, f.saved, 16);
+    f.eye = kRamSize;
+}
+
+void look_play(bool play) { g_free_camera.play = play; }
+bool look_hide() { return free_camera_works(); }
+bool look_key() {
+    const FreeCamera &f = g_free_camera;
+    return free_camera_works() && (free_camera_turned() || f.r3_ours || g_frames <= f.r3_until);
+}
+std::uint32_t look_yaw(std::uint32_t bits) {
+    if (!free_camera_works() || g_free_camera.turn == 0.0f) return bits;
+    float yaw;
+    std::memcpy(&yaw, &bits, 4);
+    if (!std::isfinite(yaw)) return bits;
+    constexpr float kPi = 3.14159265f;
+    yaw += g_free_camera.turn;  // the camera turned by `turn` around the vertical looks that much farther round
+    if (yaw > kPi) yaw -= 2.0f * kPi;
+    if (yaw < -kPi) yaw += 2.0f * kPi;
+    std::memcpy(&bits, &yaw, 4);
+    return bits;
+}
+void look_stick(bool left) { g_free_camera.left = left; }
+bool picture_widened() {
+    const float used = g_scale_used.load(std::memory_order_relaxed);
+    return used > 0.0f ? used < 0.999f : widescreen_on();
+}
+float picture_narrowing() {
+    const float used = g_scale_used.load(std::memory_order_relaxed);
+    return used > 0.0f ? std::min(used, 1.0f) : widescreen_on() ? 0.75f : 1.0f;
+}
+bool picture_wide() {
+    return picture_widened() && !g_film_playing.load(std::memory_order_relaxed) && !g_flat_picture.load(std::memory_order_relaxed);
+}
+float picture_aspect() {
+    if (!picture_wide()) return 4.0f / 3.0f;
+    const float k = picture_narrowing();
+    return k == 0.75f ? 16.0f / 9.0f : (4.0f / 3.0f) / k;
+}
 void count_picture_shown() {
     g_pictures_shown.fetch_add(1, std::memory_order_relaxed);
     g_shown_times.add();
@@ -612,7 +796,7 @@ std::uint64_t pictures_shown() { return g_pictures_shown.load(std::memory_order_
 namespace {
 
 constexpr char kStateMagic[8] = {'P', 'S', '2', 'S', 'T', 'A', 'T', 'E'};
-constexpr std::uint32_t kStateVersion = 11;
+constexpr std::uint32_t kStateVersion = 12;
 
 std::function<void()> event_action(int id, std::uint64_t at) {
     if (id == hw::kEventVblank) return vblank;
@@ -684,6 +868,7 @@ void machine_state(state::Stream &s) {
     // 9 adds the count of GS FINISH events that wait until the game has cleared CSR.FINISH;
     // 10 adds the picture pace's last picture and a hold that is due (kernel.cpp, ps2/pace.hpp).
     // 11 preserves a VU0 program waiting for a VI write from the EE.
+    // 12 adds the four host pads and the selected slot of the multitap (sio2.cpp); an older state has two pads and no slot.
     if (version != kStateVersion && !(s.loading() && (version >= 4 && version < kStateVersion))) throw std::runtime_error("state file from another version");
     s.set_version(version);
     s.tag("ee");
@@ -770,7 +955,7 @@ bool load_state(const std::string &path) {
 #include "quick_keys.inc"
 #else
 namespace quick {
-void pads_hook(PadSample (&)[2], unsigned &) {}
+void pads_hook(PadSample (&)[kPads], unsigned &) {}
 void frame_check() {}
 bool vblank_tick() { return false; }
 void service() {}
@@ -1360,6 +1545,7 @@ void read_switches() {
     kernel::g_trace_irq = std::getenv("PS2_TRACE_INTC") != nullptr;  // PS2_TRACE_INTC=1: the interrupt trace
     read_dispatch_switches();                                          // PS2_INTERP_RANGE
     gs::gpu::hw::read_switches();                                      // PS2_GPU_HW_MEMLOG
+    iop::sio2::read_switches();                                        // PS2_MULTITAP
 }
 void init_graphics() { gs::init(); }
 void start_render_thread() { gs::start_thread(); }
@@ -1477,10 +1663,17 @@ bool copy_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uin
 bool parse_press(const std::string &spec, Press &press) {
     static const char *const kNames[16] = {"select", "l3", "r3", "start", "up", "right", "down", "left",
                                            "l2", "r2", "l1", "r1", "triangle", "circle", "cross", "square"};
-    const auto colon = spec.find(':');
+    // "p2:" first picks one of the host's pads; without it the press is for pad 1
+    press.pad = 0;
+    std::string text = spec;
+    if (text.size() > 2 && text[0] == 'p' && text[1] >= '1' && text[1] <= '4' && text[2] == ':') {
+        press.pad = static_cast<std::uint8_t>(text[1] - '1');
+        text.erase(0, 3);
+    }
+    const auto colon = text.find(':');
     if (colon == std::string::npos) return false;
-    press.frame = std::strtoull(spec.c_str(), nullptr, 10);
-    std::string rest = spec.substr(colon + 1);
+    press.frame = std::strtoull(text.c_str(), nullptr, 10);
+    std::string rest = text.substr(colon + 1);
     press.frames = 6;
     const auto second = rest.find(':');
     if (second != std::string::npos) {
@@ -1519,6 +1712,20 @@ bool load_patches(const std::string &path) {
         g_options.patches.push_back({static_cast<std::uint8_t>(place), static_cast<std::uint8_t>(bytes), static_cast<std::uint32_t>(address), value});
     std::fclose(f);
     return true;
+}
+
+void load_aspect_words(const std::string &path) {
+    g_options.aspect_words.clear();
+    std::FILE *file = os::open(path, "r");
+    if (!file) return;
+    char line[160];
+    while (std::fgets(line, sizeof(line), file)) {
+        unsigned address, original, wide;
+        if (std::sscanf(line, "%x %x %x", &address, &original, &wide) == 3 &&
+            (address & 3) == 0 && address <= kRamSize - 4)
+            g_options.aspect_words.push_back({address, original, wide});
+    }
+    std::fclose(file);
 }
 
 bool parse_axis(const std::string &spec, AxisPress &press) {
@@ -1565,23 +1772,25 @@ void browser_yield() {}
 
 std::uint64_t frames_run() { return g_frames; }
 std::uint64_t primitives_drawn() { return gs::primitives_drawn(); }
+// The host's pads: two controller ports, or four slots when PS2_MULTITAP=1 (the second pair fills the first port's multitap).
+int pad_count() { return iop::sio2::multitap_enabled() ? kPads : 2; }
 // The host's pad state waits in g_pad_in until the next frame (latch_pads); only the values that change mark a port as changed.
 void set_pad_buttons(std::uint16_t pressed, int pad) {
-    if (pad < 0 || pad > 1) return;
+    if (pad < 0 || pad >= kPads) return;
     std::lock_guard<std::mutex> hold(g_pad_lock);
     pad_init();
     if (g_pad_in[pad].buttons != pressed) g_pad_dirty |= 1u << pad;
     g_pad_in[pad].buttons = pressed;
 }
 void set_pad_axis(int axis, std::uint8_t value, int pad) {
-    if (pad < 0 || pad > 1 || axis < 0 || axis > 3) return;
+    if (pad < 0 || pad >= kPads || axis < 0 || axis > 3) return;
     std::lock_guard<std::mutex> hold(g_pad_lock);
     pad_init();
     if (g_pad_in[pad].axes[axis] != value) g_pad_dirty |= 1u << pad;
     g_pad_in[pad].axes[axis] = value;
 }
 void set_pad_pressure(int button, std::uint8_t value, int pad) {
-    if (pad < 0 || pad > 1 || (button != 8 && button != 9)) return;
+    if (pad < 0 || pad >= kPads || (button != 8 && button != 9)) return;
     std::lock_guard<std::mutex> hold(g_pad_lock);
     pad_init();
     std::uint8_t &slot = button == 8 ? g_pad_in[pad].l2 : g_pad_in[pad].r2;
@@ -1589,7 +1798,7 @@ void set_pad_pressure(int button, std::uint8_t value, int pad) {
     slot = value;
 }
 void set_pad_connected(int pad, bool connected) {
-    if (pad < 0 || pad > 1) return;
+    if (pad < 0 || pad >= kPads) return;
     std::lock_guard<std::mutex> hold(g_pad_lock);
     pad_init();
     if (g_pad_in[pad].connected != connected) g_pad_dirty |= 1u << pad;

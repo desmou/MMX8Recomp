@@ -280,7 +280,7 @@ struct Recorder {
     std::string buffer;
     fs::path path;
     fs::path state;  // the quick save it began from, empty for the power-on
-    PadSample last[2];
+    PadSample last[kPads];
     bool first = true;
     std::uint64_t chain = 0;
     std::uint64_t began = 0;
@@ -374,6 +374,11 @@ struct Replay {
     std::uint64_t chain = 0;
     std::map<std::uint64_t, std::vector<std::pair<int, PadSample>>> pads;
     std::map<std::uint64_t, std::uint32_t> checks;
+    // Each port as the recording last gave it. The game keeps a pad as it was last given (apply), but the frame's own pad state
+    // (g_pad_taken in system.cpp, what the free camera reads) is the recording's in every frame, not only where it changed: with only
+    // that, the free camera saw the stick at rest between two changes, and a run that turned it did not replay.
+    PadSample held[2]{};
+    bool have[2] = {false, false};
 };
 Replay g_rep;
 
@@ -384,7 +389,7 @@ void replay_end(int status, const std::string &why) {
 }
 
 // the pad states of this frame (system.cpp, latch_pads)
-void pads_hook(PadSample (&pads)[2], unsigned &apply) {
+void pads_hook(PadSample (&pads)[kPads], unsigned &apply) {
     if (g_rep.active) {
         if (g_rep.finished) return;
         if (g_rep.first) {
@@ -400,15 +405,20 @@ void pads_hook(PadSample (&pads)[2], unsigned &apply) {
         const auto it = g_rep.pads.find(g_frames);
         if (it != g_rep.pads.end())
             for (const auto &entry : it->second) {
-                pads[entry.first] = entry.second;
+                g_rep.held[entry.first] = entry.second;
+                g_rep.have[entry.first] = true;
                 apply |= 1u << entry.first;
             }
+        for (int p = 0; p < 2; ++p)
+            if (g_rep.have[p]) pads[p] = g_rep.held[p];
         return;
     }
     if (!g_rec.file) return;
-    if (g_rec.first) apply = 3;  // the first frame gives the game the whole state, whatever the state it was loaded from held
+    // With the multitap off a recording is the two controller ports it always was: same lines, same replays.
+    const int ports = ps2::pad_count();
+    if (g_rec.first) apply = ports == 4 ? 15u : 3u;  // the first frame gives the game the whole state, whatever the state it was loaded from held
     char line[96];
-    for (int p = 0; p < 2; ++p) {
+    for (int p = 0; p < ports; ++p) {
         if (!g_rec.first && pads[p] == g_rec.last[p]) continue;
         g_rec.last[p] = pads[p];
         const PadSample &s = pads[p];
@@ -1013,7 +1023,7 @@ bool replay_active() { return quick::g_rep.active; }
 int replay_status() { return quick::g_rep.status; }
 void record_begin_run() { quick::record_run_start(); }
 
-// Reads the file named by --replay: lines "p1|p2 <frame> <buttons hex> <rx> <ry> <lx> <ly> <l2> <r2> <connected>", "h <frame> <hash>",
+// Reads the file named by --replay: lines "p1".."p4 <frame> <buttons hex> <rx> <ry> <lx> <ly> <l2> <r2> <connected>", "h <frame> <hash>",
 // "start state <name> frame <n>" / "start power-on frame 0", "e <frame>"; other lines are the header or comments.
 bool replay_begin() {
     std::FILE *f = os::open(g_options.replay_path, "rb");
@@ -1033,7 +1043,7 @@ bool replay_begin() {
         char name[200];
         int port = 0;
         if (std::strncmp(line, "ps2-inputs 1", 12) == 0) magic = true;
-        else if (std::sscanf(line, "p%d %llu %x %u %u %u %u %u %u %u", &port, &frame, &buttons, &a0, &a1, &a2, &a3, &l2, &r2, &conn) == 10 && (port == 1 || port == 2)) {
+        else if (std::sscanf(line, "p%d %llu %x %u %u %u %u %u %u %u", &port, &frame, &buttons, &a0, &a1, &a2, &a3, &l2, &r2, &conn) == 10 && (port >= 1 && port <= 4)) {
             PadSample s;
             s.buttons = static_cast<std::uint16_t>(buttons);
             s.axes[0] = static_cast<std::uint8_t>(a0);

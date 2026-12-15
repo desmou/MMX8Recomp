@@ -23,6 +23,13 @@ using Probe = std::function<bool(std::uint64_t offset, std::size_t size)>;
 bool open(const std::string &path);
 bool open(const std::string &name, std::uint64_t size, Reader reader, Probe probe = {});
 bool is_open();
+std::uint32_t media_type();  // sceCdPS2CD or sceCdPS2DVD for the mounted image
+bool movie_exact_30();       // the currently streamed PSS declares 30.000 pictures per second
+// The game folder's disc.txt, read once the game folder is known (host/main.cpp), before the game starts:
+//   disc_type cd|dvd   what sceCdGetDiskType answers, for an image that does not show it (by default: CD with the XA signature)
+//   exact_30_films     a film whose MPEG header says 30.000 pictures a second plays with 60 fields a second, not 59.94, so its
+//                      pictures keep up with its sound (movie_exact_30)
+void load_settings(const std::string &path);
 bool read(std::uint32_t sector, std::uint32_t count, void *out);
 bool ready(std::uint32_t sector, std::uint32_t count);
 std::optional<Entry> find(const std::string &path);  // layer 0's file system first, as cdvdman's sceCdSearchFile

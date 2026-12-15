@@ -119,6 +119,7 @@ struct DisplayRegs {
     std::uint64_t pmode, smode2, dispfb[2], display[2];
 };
 DisplayRegs display_regs();
+bool half_height();  // the display shows half-height pictures (SMODE2 field mode)
 
 bool display(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 bool display(const DisplayRegs &regs, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);

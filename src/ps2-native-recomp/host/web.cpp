@@ -379,6 +379,17 @@ int main(int argc, char **argv) {
         if (a == "--arg" && i + 1 < argc) launch.args.push_back(argv[++i]);
         else if (a == "--frames" && i + 1 < argc) ps2::g_options.max_frames = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--widescreen") ps2::g_options.widescreen = true;
+        else if (a == "--ultrawide") ps2::g_options.widescreen = true, ps2::g_options.ultrawide = true;
+        else if (a == "--screen-aspect" && i + 1 < argc) {
+            // the screen's shape for ultrawide where no window gives it (a headless run): W:H or a number, 21:9 for instance
+            const std::string shape = argv[++i];
+            const std::size_t colon = shape.find(':');
+            const double ratio = colon == std::string::npos ? std::atof(shape.c_str()) : std::atof(shape.substr(0, colon).c_str()) / std::max(1e-9, std::atof(shape.substr(colon + 1).c_str()));
+            if (ratio > 0.5 && ratio < 10.0) ps2::g_options.screen_aspect = static_cast<float>(ratio);
+        }
+        else if (a == "--no-motion-blur") ps2::g_options.motion_blur = false;
+        else if (a == "--free-camera") ps2::g_options.free_camera = true;
+        else if (a == "--no-free-camera") ps2::g_options.free_camera = false, ps2::g_options.free_camera_off = true;
         else if (a == "--press" && i + 1 < argc) {
             ps2::Press press;
             if (ps2::parse_press(argv[++i], press)) ps2::g_options.presses.push_back(press);

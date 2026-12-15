@@ -127,7 +127,7 @@ void install_cdvdfsv() {
             clock[7] = bcd(tm->tm_year % 100);
             break;
         }
-        case 0x03: set_ee32(ret, 0x14); break;
+        case 0x03: set_ee32(ret, disc::media_type()); break;
         case 0x04: set_ee32(ret, 0); break;
         // sceCdTrayReq(mode, &traychk): EE sends `mode` at args+0 (SCECdTrayCheck = 2) and receives {result, traychk}.
         // Share cdvdman's tray_check flag so whichever side checks first after boot/reset observes 1 once, then 0.

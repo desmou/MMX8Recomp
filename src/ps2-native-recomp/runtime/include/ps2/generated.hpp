@@ -15,6 +15,28 @@ using UnitFn = void (*)(Cpu &, std::uint32_t entry, std::uint32_t depth);
 // The picture shape the player chose, for instructions a patch switches with it (recomp/codegen.hpp, kToggleWidescreen): true
 // for 16:9. It can change while the game runs (the quick menu).
 bool widescreen_on();
+// The player's motion blur setting, for instructions a patch switches with it (kToggleMotionBlurOff): true while it is off.
+bool motion_blur_off();
+// A float the game loads for its horizontal projection (kToggleWidescreenScale), as bits: multiplied by 4:3 over the picture shape
+// wanted now (3/4 in 16:9, 1 in 4:3). The shape shown follows the last one given out (video.hpp, picture_aspect).
+std::uint32_t widescreen_scale(std::uint32_t bits);
+// A width the game culls its 3D by (kToggleWidescreenWiden), as bits: divided by the narrowing widescreen_scale last gave out, so that
+// what is culled widens with the picture (4/3 in 16:9).
+std::uint32_t widescreen_widen(std::uint32_t bits);
+// The free camera on a look-at camera of the game's (recomp/codegen.hpp, kToggleLookAt): `eye` and `target` are the addresses of its eye
+// and of the point it looks at, four floats each. While the player has turned it with the right stick, the eye is moved around the target
+// until look_at_end() puts it back; `below` (not 0) keeps the eye no lower than that far below the target, above the floor.
+void look_at(std::uint32_t eye, std::uint32_t target, std::uint32_t below);
+void look_at_end();
+// What the game tells the free camera (kToggleLookPlay and the rest): whether the player is in control this frame (look_play: it works
+// only then); whether the game's own use of the camera stick is hidden now (look_hide: while the free camera works) and R3 (look_key: from
+// a press while it is turned, which puts it back, until a little after R3 is let go); the yaw the game moves the player by, as bits, with the free camera's turn added (look_yaw); and
+// whether the game turns its camera with the left stick (look_stick: the free camera then reads that one).
+void look_play(bool play);
+bool look_hide();
+bool look_key();
+std::uint32_t look_yaw(std::uint32_t bits);
+void look_stick(bool left);
 
 #ifdef __OPTIMIZE__
 inline constexpr std::uint32_t kMaxDepth = 192;

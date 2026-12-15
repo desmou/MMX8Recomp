@@ -126,7 +126,27 @@ std::vector<std::pair<std::string, std::filesystem::path>> read_programs(const s
 }
 
 // One switched instruction per line: ADDRESS WORD COND_ADDRESS VALUE, all hex; '#' starts a comment. ADDRESS WORD widescreen
-// switches on the picture shape the player chose (16:9: WORD, 4:3: the ELF's instruction).
+// switches on the picture shape the player chose (16:9: WORD, 4:3: the ELF's instruction); ADDRESS WORD motion_blur_off on the
+// motion blur setting (off: WORD, on: the ELF's instruction); ADDRESS WORD always is translated as WORD only; ADDRESS WORD
+// widescreen_scale keeps the instruction (WORD is the ELF's own mtc1 or lwc1) and scales the float it loads by the picture shape;
+// ADDRESS WORD widescreen_widen is the same but divides by it. ADDRESS WORD look_at EYE TARGET keeps the instruction and after it lets the
+// free camera move the game's camera whose eye and target are at the addresses in registers EYE and TARGET (names such as s2, or numbers),
+// and a third number (decimal) keeps the eye no lower than that far below the target; ADDRESS WORD look_at_end keeps the instruction and
+// after it puts the eye back. The other look lines keep the instruction and tell the free camera, after it: ADDRESS WORD look_play REG
+// MODE... that REG holds the game's mode and the free camera works in the MODEs (hex) only; look_hide REG that REG is a test or key mask
+// of the game's own use of the stick, 0 while the free camera works; look_key REG MASK that REG holds the game's held buttons and MASK
+// (hex) is its R3, cleared while R3 is the free camera's (pressed while it is turned, to put it back); look_yaw FREG (f0 to f31) that the float there is the yaw the game moves the player by, which gets
+// the free camera's turn; look_stick REG that REG is not 0 when the game turns its camera with the left stick.
+int register_number(const std::string &name) {
+    static const char *const kNames[32] = {"zero", "at", "v0", "v1", "a0", "a1", "a2", "a3", "t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7",
+                                           "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "t8", "t9", "k0", "k1", "gp", "sp", "fp", "ra"};
+    for (int i = 0; i < 32; ++i)
+        if (name == kNames[i] || name == std::string("$") + kNames[i]) return i;
+    char *end = nullptr;
+    const long n = std::strtol(name.c_str(), &end, 10);
+    return !name.empty() && end && *end == '\0' && n >= 0 && n < 32 ? static_cast<int>(n) : -1;
+}
+
 std::map<std::uint32_t, Toggle> read_toggles(const std::string &path) {
     std::ifstream in(ps2::os::path(path));
     if (!in) throw std::runtime_error("cannot read " + path);
@@ -139,6 +159,59 @@ std::map<std::uint32_t, Toggle> read_toggles(const std::string &path) {
         if (!(fields >> std::hex >> address >> word >> condition)) continue;
         if (condition == "widescreen") {
             toggles[address] = {word, kToggleWidescreen, 1};
+            continue;
+        }
+        if (condition == "motion_blur_off") {
+            toggles[address] = {word, kToggleMotionBlurOff, 1};
+            continue;
+        }
+        if (condition == "always") {
+            toggles[address] = {word, kToggleAlways, 1};
+            continue;
+        }
+        if (condition == "widescreen_scale") {
+            toggles[address] = {word, kToggleWidescreenScale, 1};
+            continue;
+        }
+        if (condition == "widescreen_widen") {
+            toggles[address] = {word, kToggleWidescreenWiden, 1};
+            continue;
+        }
+        if (condition == "look_at") {
+            std::string eye, target;
+            fields >> eye >> target;
+            const int e = register_number(eye), t = register_number(target);
+            if (e <= 0 || t <= 0) throw std::runtime_error(path + ": a look_at line is not ADDRESS WORD look_at EYE_REGISTER TARGET_REGISTER: " + text);
+            toggles[address] = {word, kToggleLookAt, static_cast<std::uint16_t>(e | t << 8)};
+            std::uint32_t below = 0;
+            if (fields >> std::dec >> below) toggles[address].values = {below};
+            continue;
+        }
+        if (condition == "look_play" || condition == "look_hide" || condition == "look_key" || condition == "look_yaw" || condition == "look_stick") {
+            std::string name;
+            fields >> name;
+            int r = -1;
+            if (condition == "look_yaw") {
+                char *end = nullptr;
+                const long n = name.size() > 1 && name[0] == 'f' ? std::strtol(name.c_str() + 1, &end, 10) : -1;
+                r = end && *end == '\0' && n >= 0 && n < 32 ? static_cast<int>(n) : -1;
+            } else {
+                r = register_number(name);
+            }
+            if (r <= 0 && !(condition == "look_yaw" && r == 0))
+                throw std::runtime_error(path + ": a " + condition + " line does not name a register (" + (condition == "look_yaw" ? "f0 to f31" : "such as v0") + "): " + text);
+            const std::uint32_t kind = condition == "look_play" ? kToggleLookPlay : condition == "look_hide" ? kToggleLookHide
+                                     : condition == "look_key"  ? kToggleLookKey  : condition == "look_yaw"  ? kToggleLookYaw : kToggleLookStick;
+            toggles[address] = {word, kind, static_cast<std::uint16_t>(r)};
+            if (kind == kToggleLookPlay || kind == kToggleLookKey) {
+                for (std::uint32_t n; fields >> std::hex >> n;) toggles[address].values.push_back(n);
+                if (toggles[address].values.size() != 1 && kind == kToggleLookKey) throw std::runtime_error(path + ": a look_key line is not ADDRESS WORD look_key REGISTER MASK: " + text);
+                if (toggles[address].values.empty()) throw std::runtime_error(path + ": a look_play line names no mode: " + text);
+            }
+            continue;
+        }
+        if (condition == "look_at_end") {
+            toggles[address] = {word, kToggleLookAtEnd, 1};
             continue;
         }
         std::istringstream rest(condition);
