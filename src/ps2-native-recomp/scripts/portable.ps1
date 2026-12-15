@@ -227,16 +227,17 @@ function Unpack-Zip([string]$zip, [string]$into) {
     $relative = Get-RelativePath $dir $into
     if ((Test-Path -LiteralPath $tar) -and -not $NoTar -and $relative -and (Test-AnsiSafe $name) -and (Test-AnsiSafe $relative)) {
         Push-Location -LiteralPath $dir
-        try {
-            & $tar -xf $name -C $relative
-            if ($LASTEXITCODE -ne 0) { Fail "tar.exe could not unpack $zip (exit code $LASTEXITCODE)." }
-        }
+        try { & $tar -xf $name -C $relative; $code = $LASTEXITCODE }
         finally { Pop-Location }
+        if ($code -eq 0) { return }
+        # tar.exe also stops on a time it cannot set: when a zip gives no access time (Ninja's, Python's), or a zero one, it
+        # sets 1970, and exFAT and FAT32 drives keep no date before 1980. .NET sets only the time of the last change.
+        Say "  tar.exe could not unpack it (exit code $code); unpacking with .NET instead"
+        Get-ChildItem -LiteralPath $into -Force | Remove-Item -Recurse -Force
     }
-    else {
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $into)
-    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    try { [IO.Compression.ZipFile]::ExtractToDirectory($zip, $into) }
+    catch { Fail "$zip could not be unpacked into $into`n  $($_.Exception.Message)" }
 }
 
 function Install-Tool($tool) {

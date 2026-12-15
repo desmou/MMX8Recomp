@@ -218,7 +218,7 @@ try {
     $locks += $toolsLock
     $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     & $shell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $region 'scripts\portable.ps1') -Dir $portable
-    if ($LASTEXITCODE -ne 0) { throw 'The build tools could not be fetched. Check the internet connection and run setup again.' }
+    if ($LASTEXITCODE -ne 0) { throw 'The build tools could not be fetched or unpacked: the lines above say why. After a failed download, check the internet connection and run setup again; it continues where it stopped.' }
 
     # The graphics and window libraries are fetched once and kept beside the tools for later builds.
     $libraries = Join-Path $cache ('libraries-' + (Get-TextDigest @('fetch_wgpu.sh', 'fetch_sdl2.sh', 'fetch_dxc.sh' | ForEach-Object { Join-Path $region "scripts\$_" })))

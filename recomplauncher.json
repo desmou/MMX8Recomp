@@ -22,8 +22,8 @@
     "label": "Download build tools and build the game from your disc",
     "keeps_copy": true,
     "done": [
-      "{data}/Installations/b8252246fbe09a53/SLUS-20960/ready",
-      "{data}/Installations/b8252246fbe09a53/SLUS-20960/games/mmx8/disc.iso"
+      "{data}/Installations/ec4794c41ea3c89d/SLUS-20960/ready",
+      "{data}/Installations/ec4794c41ea3c89d/SLUS-20960/games/mmx8/disc.iso"
     ]
   },
   "saves": ["{data}/Memory Cards/mmx8.ps2", "{data}/keys.ini"],
