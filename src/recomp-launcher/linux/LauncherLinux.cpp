@@ -328,15 +328,35 @@ fs::path game_folder(bool verify) {
     return core::fill(verify ? game::commands::verify_folder : game::commands::play_folder, c);
 }
 
+// A terminal's Ctrl+C, a kill or the terminal closing, during a command: what the command started (a setup, the game), in
+// a process group of its own that the terminal does not reach, is stopped too, and the launcher then ends.
+volatile std::sig_atomic_t stop_signal = 0;
+void on_stop(int sig) { stop_signal = sig; }
+Uint64 stop_sent = 0;
+
 // Starts a program with its output in a log: in a process group of its own, which a cancel ends whole; a setup ends with
 // this launcher.
 void start(const std::vector<std::string>& args, bool install, bool verify = false) {
+    if (stop_signal) throw std::runtime_error("Stopped.");
     environment(verify);
     fs::create_directories(layout.logs);
-    if (install) fs::create_directories(root);  // (a build was tried for this version)
+    // One setup at a time in an installation, refused before it touches the running one's log. The worker and what it starts
+    // hold the lock (the descriptor goes with them) until the last of them has ended.
+    int lock = -1;
+    if (install) {
+        lock = open((layout.logs / "setup.lock").c_str(), O_RDWR | O_CREAT, 0644);
+        if (lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) != 0) {
+            close(lock);
+            throw std::runtime_error("Another setup is building this installation. Wait for it to finish.");
+        }
+        fs::create_directories(root);  // (a build was tried for this version)
+    }
     log_path = layout.logs / (install ? "setup.log" : verify ? "verify.log" : "play.log");
     const int log = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (log < 0) throw std::runtime_error("Cannot write the log in " + layout.logs.string() + ".");
+    if (log < 0) {
+        if (lock >= 0) close(lock);
+        throw std::runtime_error("Cannot write the log in " + layout.logs.string() + ".");
+    }
     fs::path working = install ? source : game_folder(verify);
     if (working.empty() || !fs::is_directory(working)) working = source;
     std::vector<char*> argv;
@@ -345,6 +365,7 @@ void start(const std::vector<std::string>& args, bool install, bool verify = fal
     const pid_t pid = fork();
     if (pid < 0) {
         close(log);
+        if (lock >= 0) close(lock);
         throw std::runtime_error(install ? "Linux could not start the setup." : "Linux could not start the game.");
     }
     if (pid == 0) {
@@ -359,6 +380,7 @@ void start(const std::vector<std::string>& args, bool install, bool verify = fal
         _exit(127);
     }
     close(log);
+    if (lock >= 0) close(lock);  // (the worker's copy keeps it)
     setpgid(pid, pid);
     child = pid;
     child_code = -1;
@@ -370,6 +392,14 @@ void start(const std::vector<std::string>& args, bool install, bool verify = fal
 }
 bool running() {
     if (!child || child_code >= 0) return false;
+    if (stop_signal) {
+        if (!stop_sent) {
+            kill(-child, SIGTERM);
+            stop_sent = SDL_GetTicks();
+        } else if (SDL_GetTicks() - stop_sent > 3000) {
+            kill(-child, SIGKILL);
+        }
+    }
     int status = 0;
     const pid_t done = waitpid(child, &status, WNOHANG);
     if (done == 0) return true;
@@ -1227,6 +1257,8 @@ int window_main() {
     }
     SDL_SetHint(SDL_HINT_APP_ID, GAME_ID);
     SDL_SetHint(SDL_HINT_APP_NAME, GAME_APP);
+    // (closing the window is its own event, which may ask a question; SDL_EVENT_QUIT is then only a signal or the session ending)
+    SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) throw std::runtime_error(std::string("No window could be opened: ") + SDL_GetError());
     float scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
     if (scale <= 0) scale = 1;
@@ -1264,8 +1296,9 @@ int window_main() {
         bool any = busy_frames > 0 ? SDL_PollEvent(&event) : SDL_WaitEventTimeout(&event, child ? 300 : 500);
         while (any) {
             ImGui_ImplSDL3_ProcessEvent(&event);
-            if (event.type == SDL_EVENT_QUIT ||
-                (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == SDL_GetWindowID(window))) {
+            if (event.type == SDL_EVENT_QUIT) {
+                quit = true;  // (SIGTERM, SIGINT or the session ending: a setup is stopped below, a game goes on)
+            } else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == SDL_GetWindowID(window)) {
                 if (child && !preparing) SDL_MinimizeWindow(window);  // (the game is running: the launcher waits for it)
                 else if (child) closing = true;
                 else quit = true;
@@ -1301,7 +1334,9 @@ int main(int argc, char** argv) {
         paths();
         if (args.empty() || args[0] != "--version") move_layout();
         if (is_command) {
-            if (const int code = command(args); code >= 0) return code;
+            for (int sig : {SIGINT, SIGTERM, SIGHUP}) signal(sig, on_stop);
+            if (const int code = command(args); code >= 0) return stop_signal ? 128 + stop_signal : code;
+            for (int sig : {SIGINT, SIGTERM, SIGHUP}) signal(sig, SIG_DFL);  // (the window: SDL's own)
             if (args[0] == "--screenshot") return screenshots(args);
             if (args.size() != 2) throw std::runtime_error("Use --setup-disc IMAGE.");
             pending_disc = fs::absolute(args[1]);
@@ -1312,6 +1347,6 @@ int main(int argc, char** argv) {
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s\n", e.what());
         if (!is_command) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, app, e.what(), window);
-        return 1;
+        return stop_signal ? 128 + stop_signal : 1;
     }
 }

@@ -285,11 +285,34 @@ class LinuxLauncher(unittest.TestCase):
         # A question the window was not asked is a test step that cannot be taken.
         self.assertIn("could not be taken: answer yes", self.window("closing-question", "answer yes", code=3))
 
+    def test_one_setup_at_a_time(self):
+        # A second setup of the same installation is refused before it touches the running one's log; once that one has
+        # ended (here stopped), a setup starts again.
+        self.sh("one", '"$D/$P" setup --portable --no-shortcut "$D/disc.cue"; printf slow > "$D/slow.cue"; : > "$R"')
+        out = self.sh("one", '"$D/$P" setup --portable --no-shortcut "$D/slow.cue" > "$T/first.out" 2>&1 & first=$!\n'
+                             'for i in $(seq 100); do grep -q "^pid " "$R" && break; sleep 0.1; done\n'
+                             'code=0; "$D/$P" setup --portable --no-shortcut "$D/disc.cue" || code=$?; echo "second $code"\n'
+                             'grep -c "progress 0.1 Waiting" "$D/Data/logs/setup.log"; kill -TERM $first; wait $first || true')
+        self.assertIn("Another setup is building this installation. Wait for it to finish.", out)
+        self.assertIn("second 1\n1\n", out)
+        self.assertEqual(self.sh("one", 'grep -c "^pid " "$R"'), "1\n")
+        # The first was stopped by a signal, as Ctrl+C in its terminal would: what its worker started has ended with it.
+        pid = [line[4:] for line in self.sh("one", 'cat "$R"').splitlines() if line.startswith("pid ")][-1]
+        self.sh("one", f"sleep 1; if kill -0 {pid} 2> /dev/null || pgrep -g {pid} > /dev/null; then exit 1; fi")
+        self.sh("one", 'for i in $(seq 50); do "$D/$P" setup --portable --no-shortcut "$D/disc.cue" > /dev/null 2>&1 && exit 0; sleep 0.2; done; exit 1')
+
     def test_closing_the_window_during_a_setup(self):
         self.sh("closing", '"$D/$P" setup --portable --no-shortcut "$D/disc.cue"; printf slow > "$D/slow.cue"; : > "$R"')
         # The question, answered "Stop and close": the worker and what it started are stopped with the window.
         self.window("closing", "wait 5\ndrop $D/slow.cue\nuntil Building from your disc\nclose\nwait 5\n"
                                "capture $T/closing.png\nclick 407 323")
+        pid = [line[4:] for line in self.sh("closing", 'cat "$R"').splitlines() if line.startswith("pid ")][-1]
+        self.sh("closing", f"sleep 1; if kill -0 {pid} 2> /dev/null || pgrep -g {pid} > /dev/null; then exit 1; fi")
+        # A signal (kill, or the session ending) asks nothing: the setup is stopped and the program ends.
+        self.sh("closing", ': > "$R"; printf "wait 5\\ndrop $D/slow.cue\\nuntil Building from your disc\\nuntil (never shown)\\n" > "$T/term.txt"\n'
+                           'EXQ_TEST_SCRIPT="$T/term.txt" "$D/$P" & w=$!\n'
+                           'for i in $(seq 100); do grep -q "^pid " "$R" && break; sleep 0.1; done; sleep 0.5; kill -TERM $w\n'
+                           'for i in $(seq 50); do kill -0 $w 2> /dev/null || break; sleep 0.1; done; ! kill -0 $w 2> /dev/null; wait $w')
         pid = [line[4:] for line in self.sh("closing", 'cat "$R"').splitlines() if line.startswith("pid ")][-1]
         self.sh("closing", f"sleep 1; if kill -0 {pid} 2> /dev/null || pgrep -g {pid} > /dev/null; then exit 1; fi")
 

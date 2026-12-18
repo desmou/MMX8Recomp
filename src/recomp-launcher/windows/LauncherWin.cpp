@@ -408,12 +408,23 @@ void start(const std::vector<std::wstring>& args, bool install, bool verify = fa
     environment();
     auto logs = layout.logs;
     fs::create_directories(logs);
-    if (install) fs::create_directories(root);  // a build was tried for this version (WM_APP + 1)
-    log_path = logs / (install ? L"setup.log" : verify ? L"verify.log" : run_log);
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    // One setup at a time in an installation, refused before it touches the running one's log: the worker inherits the
+    // lock's handle and holds it until it ends.
+    HANDLE lock = INVALID_HANDLE_VALUE;
+    if (install) {
+        lock = CreateFileW((logs / L"setup.lock").c_str(), GENERIC_WRITE, 0, &sa, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (lock == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION)
+            throw std::runtime_error("Another setup is building this installation. Wait for it to finish.");
+        fs::create_directories(root);  // a build was tried for this version (WM_APP + 1)
+    }
+    log_path = logs / (install ? L"setup.log" : verify ? L"verify.log" : run_log);
     HANDLE log = CreateFileW(log_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (log == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot write the log in the game data folder.");
+    if (log == INVALID_HANDLE_VALUE) {
+        if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+        throw std::runtime_error("Cannot write the log in the game data folder.");
+    }
     HANDLE input = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -428,6 +439,7 @@ void start(const std::vector<std::wstring>& args, bool install, bool verify = fa
     BOOL ok = CreateProcessW(args[0].c_str(), line.data(), nullptr, nullptr, TRUE,
                              CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, working.c_str(), &si, &pi);
     CloseHandle(log);
+    if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);  // (the worker's copy keeps it)
     if (input != INVALID_HANDLE_VALUE) CloseHandle(input);
     if (!ok) throw std::runtime_error("Windows could not start the program. Check the selected game folder and its log.");
     if (install) {
