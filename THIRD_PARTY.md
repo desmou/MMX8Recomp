@@ -19,7 +19,7 @@
 | LLVM-MinGW 20261117 | The launcher statically links Windows runtime code. The LLVM, MinGW-w64 runtime and winpthreads notices come from that exact x64 toolchain release. [Toolchain release](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261117) |
 | SDL 3, Dear ImGui 1.92.9b, Inter 4.1, libstdc++ | The Linux launcher links SDL 3 (zlib license) and Dear ImGui (MIT) for its window, carries the Inter typeface (SIL Open Font License 1.1), and statically links GCC's C++ library (GPL-3.0 with the GCC Runtime Library Exception). Their notices are in `Notices/linux-launcher.txt` beside it. [SDL](https://www.libsdl.org/license.php) · [Dear ImGui](https://github.com/ocornut/imgui/releases/tag/v1.92.9b) · [Inter](https://github.com/rsms/inter/releases/tag/v4.1) |
 
-The installed Windows launcher has a `Notices` folder. The source release includes the corresponding maintainer-supplied notices in `release/notices`. The packager also retrieves the original WinSparkle notices directly from its pinned SDK archive. Each third-party component retains its own license.
+The Windows launcher carries these notices inside it, and an installation unpacks them into `Source\<id>\Notices` beside its built game (`%LOCALAPPDATA%\Mega Man X8 Recomp\Source` for a Standard installation, `Data\Source` for a Portable one). The source release includes the corresponding maintainer-supplied notices in `release/notices`. The packager also retrieves the original WinSparkle notices directly from its pinned SDK archive. Each third-party component retains its own license.
 
 ## Tools supplied separately
 

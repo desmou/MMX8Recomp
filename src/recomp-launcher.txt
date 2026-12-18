@@ -1,5 +1,5 @@
 # src/recomp-launcher is this version of the shared launcher, taken whole by scripts/update_launcher.py and not
-# edited here: change the shared launcher, then take the new version. tests/test_launcher_copy.py checks the folder.
+# edited here: change the shared launcher, then take the new version. tests/test_shared_launcher.py checks the folder.
 repository https://github.com/desmou/recomp-launcher
 commit 7b8e65e360995035fa12f4e3bce1391f8bb6fb2e
 

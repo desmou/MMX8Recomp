@@ -7,7 +7,7 @@ desmou/recomp-launcher; this game supplies only its profile, release/game.json. 
 edited here: change the shared launcher, then take the new version with this script. It replaces the folder with that
 version's files (all but Git's own settings files; release/package.py --write-manifest then refuses any the release may not
 carry) and writes src/recomp-launcher.txt: the version, its commit and a SHA-256 for each file, which
-tests/test_launcher_copy.py checks the folder against. Run python release/package.py --write-manifest afterwards."""
+tests/test_shared_launcher.py checks the folder against. Run python release/package.py --write-manifest afterwards."""
 import hashlib
 from pathlib import Path
 import shutil
@@ -91,7 +91,7 @@ def main(clone, version):
 
     lines = [
         "# src/recomp-launcher is this version of the shared launcher, taken whole by scripts/update_launcher.py and not",
-        "# edited here: change the shared launcher, then take the new version. tests/test_launcher_copy.py checks the folder.",
+        "# edited here: change the shared launcher, then take the new version. tests/test_shared_launcher.py checks the folder.",
         f"repository {REPOSITORY}",
     ] + ([f"tag {version}"] if tagged else []) + [
         f"commit {commit}",
