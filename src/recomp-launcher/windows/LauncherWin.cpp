@@ -1,10 +1,21 @@
 // Public Windows launcher. The game is built on this PC from the player's own disc image.
+// Where it keeps what, the settings, the commands and the builds come from core/ and the game's profile; this file is
+// the window and what only Windows does.
 #define WIN32_LEAN_AND_MEAN
 #include "LauncherView.h"
 #include "game.h"
+#include "game_commands.h"
+#include "game_settings.h"
 #include "WindowsBundle.h"
+#include "WindowsInstall.h"
 #include "WindowsUpdates.h"
 #include "channel.h"
+#include "../core/build.h"
+#include "../core/command.h"
+#include "../core/layout.h"
+#include "../core/move.h"
+#include "../core/settings.h"
+#include "../core/zip.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -28,16 +39,21 @@ namespace view = launcher_view;
 using view::Page;
 namespace {
 constexpr auto app_name = GAME_APP_W;
-constexpr auto serial = GAME_SERIAL_W;
-constexpr auto runner = GAME_BUILD_DIR_W L"/ps2run.exe";
-constexpr auto disc_image = GAME_GAME_DIR_W L"/disc.iso";
+const std::span<const core::Setting> table(game::settings);
 
+core::Facts facts;
+core::Layout layout;
 fs::path source, data, user, root, region, previous, log_path, previous_installations, pending_disc;
 bool portable, standalone, managed;
 HWND main_window, status, action, log_button, rebuild, choose_disc, check_update;
-HWND window_mode, resolution, frame_rate, aspect_ratio, picture_look, sharp_2d, keys_button, saves_button, rebuild_game;
-HWND vsync, fps_counter, dead_zone, hdr, hdr_paper, hdr_peak, button_prompts;
-std::array<HWND, game::options.size()> option_fields{};  // the game's own settings (game::options)
+HWND keys_button, saves_button, rebuild_game;
+// A setting's list on its page: the setting (its place in game::settings) and the value of each item.
+struct Field {
+    HWND box;
+    size_t setting;
+    std::vector<std::string> values;
+};
+std::vector<Field> fields;
 HWND change_folder, alternate_disc, automatic_updates;
 HWND display_hint, game_hint, controls_hint;
 HMENU options;
@@ -46,7 +62,7 @@ bool preparing = false;
 // Set while an approved launcher update installs, so nothing else starts.
 bool reserved = false;
 std::streamoff log_seen = 0;
-std::string log_rest, log_step, log_line;
+core::Progress progress;
 
 std::wstring env(const wchar_t* key) {
     DWORD size = GetEnvironmentVariableW(key, nullptr, 0);
@@ -56,111 +72,204 @@ std::wstring env(const wchar_t* key) {
     value.resize(used);
     return value;
 }
-
-void paths() {
-    auto app = bundle::executable().parent_path();
-    source = app / L"Source";
-    auto marker = app / L"installed.txt";
-    portable = !fs::is_regular_file(marker);
-    standalone = portable && !fs::is_regular_file(app / L"portable.txt") && !fs::is_regular_file(source / L"scripts/prepare_windows.ps1");
-    data = (portable ? app : app.parent_path()) / L"Data";
-    user = data;
-    fs::path installations = env(GAME_ENV_W L"_INSTALL_ROOT");
-    fs::path library_data = env(L"RECOMPLAUNCHER_DATA");
-    managed = env(L"RECOMPLAUNCHER") == L"1" || !library_data.empty();
-    if (managed) {
-        if (!library_data.empty() && !library_data.is_absolute())
-            throw std::runtime_error("RecompLauncher must supply an absolute data folder.");
-        data = user = library_data.empty() ? app / L"recompdata" : library_data;
-        // Sixteen digits name the folder, as for the game's build, to leave room in Windows' 259-character
-        // paths for a deep library folder. launcher-support.txt holds the whole digest.
-        source = data / L"cache/support" / std::wstring(LAUNCHER_SUPPORT_SHA).substr(0, 16) / L"Source";
-        portable = true;
-        standalone = false;
-        installations = data / L"Installations";
-    } else if (!installations.empty()) {
-        data = user = fs::absolute(installations).parent_path();
-    } else if (!portable) {
-        // A Standard installation keeps the game's build beside the numbered launcher folders, and the saves and
-        // settings in the Windows account. installed.txt names the build folder of an installation moved elsewhere.
-        std::string prior;
-        std::getline(std::ifstream(marker), prior);
-        if (!prior.empty()) previous_installations = std::u8string(prior.begin(), prior.end());
-        if (!previous_installations.is_absolute()) previous_installations.clear();
-        wchar_t roaming[MAX_PATH];
-        if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, roaming)))
-            throw std::runtime_error("Windows could not locate this account's game settings.");
-        user = fs::path(roaming) / app_name;
-        if (auto test = bundle::test_account(); !test.empty()) user = test / L"Roaming" / app_name;
-    }
-    if (installations.empty()) installations = data / L"Installations";
-    auto tools = data / (managed ? L"cache/tools" : L"Tools");
-    if (!SetEnvironmentVariableW(GAME_ENV_W L"_TOOL_CACHE", tools.c_str()))
-        throw std::runtime_error("Cannot set the build tools folder.");
-    // The game compiles vector programs it meets for the first time while it runs, with the compiler that built it.
-    auto compiler = tools / L"portable/llvm-mingw/bin/clang++.exe";
-    if (fs::is_regular_file(compiler)) SetEnvironmentVariableW(L"PS2_VU_CXX", compiler.c_str());
-    SetEnvironmentVariableW(L"PS2_WINDOW_TITLE", GAME_TITLE_W);
-    if (env(GAME_ENV_W L"_NO_AUDIO") == L"1") SetEnvironmentVariableW(L"SDL_AUDIODRIVER", L"dummy");
-    updates::set_location(portable, data, managed);
-    root = fs::absolute(installations) / LAUNCHER_RUNTIME_ID;
-    region = root / serial;
-    auto setup_log = (managed ? data / L"logs" : root) / L"setup.log";
-    if (fs::is_regular_file(setup_log)) log_path = setup_log;
+// Text between core (UTF-8) and Windows (UTF-16).
+std::string utf8(const std::wstring& text) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+std::string utf8(const fs::path& path) { return utf8(path.wstring()); }
+std::wstring wide(std::string_view text) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring out(n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n);
+    return out;
+}
+std::vector<std::wstring> wide(const std::vector<std::string>& items) {
+    std::vector<std::wstring> out;
+    for (const auto& item : items) out.push_back(wide(item));
+    return out;
 }
 
-bool ready(const fs::path& region) {
-    std::string marker;
-    std::ifstream file(region / L"ready");
-    std::getline(file, marker);
-    if (marker != GAME_SERIAL) return false;
-    for (auto name : {runner, GAME_BUILD_DIR_W L"/SDL2.dll", disc_image})
-        if (!fs::is_regular_file(region / name)) return false;
-    return true;
+core::ReadyRule ready_rule() {
+    return {game::commands::ready_line, game::commands::ready_prefix, game::commands::ready_files_windows};
+}
+bool ready(const fs::path& build) { return !build.empty() && core::ready(build, ready_rule()); }
+fs::path playable() { return ready(region) ? region : fs::path{}; }
+using bundle::quote;
+
+// The values every command and the environment take.
+core::Context context() {
+    core::Context c;
+    wchar_t system[MAX_PATH];
+    UINT length = GetSystemDirectoryW(system, MAX_PATH);
+    if (length && length < MAX_PATH) c.values["system32"] = utf8(std::wstring(system, length));
+    for (auto [name, path] : {std::pair{"source", &source}, {"root", &root}, {"region", &region}, {"user", &user}, {"local", &data},
+                              {"tools", &layout.tools}, {"installations", &layout.installations}})
+        c.values[name] = utf8(*path);
+    if (managed) c.flags.insert("managed");
+    if (env(GAME_ENV_W L"_NO_AUDIO") == L"1") c.flags.insert("no_audio");
+    return c;
+}
+// The game compiles vector programs it meets for the first time while it runs, with the compiler that built it: the
+// environment is set again before each start, so a build made just now is found.
+void environment() {
+    auto c = context();
+    for (const auto& v : game::commands::environment_windows) {
+        if (!v.flag.empty() && !c.flags.count(v.flag)) continue;
+        auto value = core::fill(v.value, c);
+        if (v.file && !fs::is_regular_file(fs::path(wide(value)))) continue;
+        if (!SetEnvironmentVariableW(wide(core::fill(v.name, c)).c_str(), wide(value).c_str()))
+            throw std::runtime_error("Cannot set the game's environment.");
+    }
+}
+
+void paths() {
+    facts = {};
+    facts.windows = true;
+    facts.program = bundle::executable();
+    facts.app = GAME_APP;
+    facts.id = GAME_ID;
+    facts.support = utf8(std::wstring(LAUNCHER_SUPPORT_SHA).substr(0, 16));
+    facts.build = std::to_string(LAUNCHER_BUILD_NUMBER);
+    const auto& account = install::account();
+    facts.local_appdata = account.local;
+    facts.roaming_appdata = account.roaming;
+    facts.programs = account.programs;
+    fs::path library_data = env(L"RECOMPLAUNCHER_DATA");
+    facts.managed = env(L"RECOMPLAUNCHER") == L"1" || !library_data.empty();
+    facts.managed_data = library_data;
+    facts.test_data = env(GAME_ENV_W L"_DATA");
+    // For tests, as before version 2: the builds' folder, whose parent holds the rest.
+    fs::path installations = env(GAME_ENV_W L"_INSTALL_ROOT");
+    if (!installations.empty() && !facts.managed) facts.test_data = fs::absolute(installations).parent_path();
+    layout = core::decide(facts);
+    if (!installations.empty() && !facts.managed) layout.installations = fs::absolute(installations);
+    managed = layout.mode == core::Mode::Managed;
+    standalone = layout.mode == core::Mode::Standalone;
+    portable = layout.mode != core::Mode::Standard;
+    source = layout.source;
+    data = layout.local;
+    user = layout.user;
+    previous_installations.clear();
+    if (layout.mode == core::Mode::Standard) {
+        // installed.txt names the builds' folder of an installation that was moved elsewhere.
+        std::string prior;
+        std::getline(std::ifstream(layout.program_dir / core::standard_marker), prior);
+        while (!prior.empty() && (prior.back() == '\r' || prior.back() == ' ')) prior.pop_back();
+        if (!prior.empty()) previous_installations = wide(prior);
+        if (!previous_installations.is_absolute()) previous_installations.clear();
+    }
+    root = standalone ? fs::path{} : fs::absolute(layout.installations) / LAUNCHER_RUNTIME_ID;
+    region = standalone ? fs::path{} : root / wide(game::commands::region);
+    if (!standalone) environment();
+    updates::set_location(portable, layout.updater, source / L"WinSparkle.dll", managed);
+    // The last setup's log: in the logs folder, or in the build's folder where launchers before version 2 wrote it.
+    log_path.clear();
+    if (!standalone)
+        for (const auto& log : {layout.logs / L"setup.log", root / L"setup.log"})
+            if (fs::is_regular_file(log)) { log_path = log; break; }
 }
 
 void find_previous(const fs::path& base, fs::path& found) {
     std::error_code ec;
-    if (!fs::is_directory(base, ec)) return;
-    for (const auto& entry : fs::directory_iterator(base, fs::directory_options::skip_permission_denied)) {
-        auto name = entry.path().filename().wstring();
-        if (name.size() != 16 || name.find_first_not_of(L"0123456789abcdef") != std::wstring::npos || entry.path() == root) continue;
-        auto candidate = entry.path() / serial;
-        if (ready(candidate) && (found.empty() || fs::last_write_time(candidate / L"ready") > fs::last_write_time(found / L"ready")))
-            found = candidate;
+    if (base.empty() || !fs::is_directory(base, ec)) return;
+    auto candidate = core::previous_build(base, root, game::commands::region, ready_rule());
+    if (!candidate.empty() && (found.empty() || fs::last_write_time(candidate / L"ready", ec) > fs::last_write_time(found / L"ready", ec)))
+        found = candidate;
+}
+
+// The embedded files (resource 201, a ZIP): the setup worker and the game's sources, the player's documents, the notices
+// and the updater. Each release unpacks them once into its own folder (source), whole or not at all.
+std::string_view resource(int id) {
+    HMODULE app = GetModuleHandleW(nullptr);
+    HRSRC res = FindResourceW(app, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10));
+    DWORD size = res ? SizeofResource(app, res) : 0;
+    auto bytes = res ? static_cast<const char*>(LockResource(LoadResource(app, res))) : nullptr;
+    if (!bytes || !size) throw std::runtime_error("This launcher is missing its embedded setup files.");
+    return {bytes, size};
+}
+bool have_support() {
+    if (source.empty()) return false;
+    std::string digest;
+    std::getline(std::ifstream(source / L"unpacked.txt"), digest);
+    return wide(digest) == LAUNCHER_SUPPORT_SHA && fs::is_regular_file(source / L"scripts/prepare_windows.ps1");
+}
+void unpack_support() {
+    fs::create_directories(source.parent_path());
+    auto temp = source.parent_path() / (L".unpacking-" + std::to_wstring(GetCurrentProcessId()));
+    std::error_code ec;
+    fs::remove_all(temp, ec);
+    try {
+        core::zip::unpack(resource(201), temp);
+        std::ofstream(temp / L"unpacked.txt", std::ios::binary) << utf8(std::wstring(LAUNCHER_SUPPORT_SHA)) << "\n";
+        if (fs::exists(source, ec)) core::retire(source);
+        fs::rename(temp, source);
+    } catch (const core::zip::Damaged&) {
+        fs::remove_all(temp, ec);
+        throw std::runtime_error("This launcher's embedded files are damaged. Download it again.");
+    } catch (const fs::filesystem_error&) {
+        fs::remove_all(temp, ec);
+        if (have_support()) return;  // another launcher of this release unpacked them at the same time
+        throw std::runtime_error("Windows could not unpack the launcher's files. Check that the folder is writable.");
     }
 }
 
-fs::path playable() { return ready(region) ? region : fs::path{}; }
-
-using bundle::quote;
-
-bool have_support() {
-    std::string digest;
-    std::getline(std::ifstream(source.parent_path() / L"launcher-support.txt"), digest);
-    return std::wstring(digest.begin(), digest.end()) == LAUNCHER_SUPPORT_SHA &&
-        fs::is_regular_file(source / L"scripts/prepare_windows.ps1") && fs::is_regular_file(source / L"scripts/build_game.sh")
-        && fs::is_regular_file(source / L"ps2-native-recomp/scripts/port.sh");
+// Before anything reads the player's files: an earlier layout's are moved to this one (core/move.h). False when something
+// holds a file: the player is told what to close.
+bool move_layout(bool interactive) {
+    if (layout.mode == core::Mode::Standalone || layout.mode == core::Mode::Managed) return true;
+    core::PlayerFiles files;
+    for (auto name : game::commands::player_files) files.names.emplace_back(name);
+    auto plan = core::plan(layout, facts, files);
+    const auto journal = layout.local / L"moving.journal";
+    std::error_code ec;
+    if (plan.steps.empty() && !fs::exists(journal, ec)) return true;
+    try {
+        core::run(plan, journal, layout.logs / L"moved.log");
+    } catch (const core::Busy& busy) {
+        auto text = L"Your " GAME_APP_W L" files are moving to their new place, and Windows reports this one in use:\n\n" +
+            busy.path.wstring() + L"\n\nClose the game and any window showing that folder, then open the launcher again. "
+            L"Nothing is lost: the move goes on from where it stopped.";
+        if (interactive) MessageBoxW(nullptr, text.c_str(), app_name, MB_ICONWARNING);
+        else std::fprintf(stderr, "%s\n", utf8(text).c_str());
+        return false;
+    }
+    if (!plan.told.empty() && interactive) {
+        std::string text;
+        for (const auto& line : plan.told) text += line + "\n";
+        MessageBoxW(nullptr, wide(text).c_str(), app_name, MB_ICONINFORMATION);
+    }
+    return true;
 }
 
+// Installing from a downloaded launcher, or into a folder the player chooses again: the installation dialog, then the
+// installed launcher opens (with the disc that was chosen) unless it is this one.
 bool install_location(const fs::path& disc = {}, bool interactive = true, bool choose_again = false) {
-    if (!choose_again && have_support()) return true;
-    if (managed) {
-        if (choose_again) return false;
-        bundle::install(L"Managed", source.parent_path());
-        if (!have_support()) throw std::runtime_error("Reinstall the game package from RecompLauncher.");
+    if (!choose_again && !standalone) {
+        if (!have_support()) unpack_support();
         return true;
     }
-    auto app = source.parent_path();
-    bool prompt = interactive && (standalone || choose_again);
-    auto exe = prompt ? bundle::install() : bundle::install(portable ? L"Portable" : L"Standard", portable ? app : app.parent_path());
-    if (exe.empty()) return false;
-    if (interactive && !fs::equivalent(exe.parent_path(), app)) {
+    if (managed) return false;
+    fs::path exe;
+    if (!interactive) {
+        exe = install::portable(layout.program_dir);  // --prepare on a downloaded launcher: Portable, where it is
+    } else {
+        auto registered = install::registered();
+        auto choice = install::ask(main_window, L"Standard", registered.build ? registered.root : install::default_root());
+        if (!choice) return false;
+        exe = choice->portable ? install::portable(choice->folder) : install::standard(choice->folder);
+    }
+    if (interactive && !fs::equivalent(exe.parent_path(), layout.program_dir)) {
         bundle::open_launcher(exe, disc);
         DestroyWindow(main_window);
         return false;
     }
+    // Installed where it is (Portable beside it): this launcher goes on as that installation.
     paths();
+    if (!move_layout(interactive)) return false;
+    if (!have_support()) unpack_support();
     return true;
 }
 
@@ -178,7 +287,8 @@ void open_text(HWND owner, const fs::path& path) {
 
 fs::path choose(HWND owner, const wchar_t* title, const wchar_t* filter) {
     wchar_t path[32768]{};
-    OPENFILENAMEW dlg{sizeof(dlg)};
+    OPENFILENAMEW dlg{};
+    dlg.lStructSize = sizeof(dlg);
     dlg.hwndOwner = owner;
     dlg.lpstrTitle = title;
     dlg.lpstrFilter = filter;
@@ -193,19 +303,11 @@ fs::path choose(HWND owner, const wchar_t* title, const wchar_t* filter) {
 // `reuse` builds from the disc image that the installation in `input` kept.
 std::vector<std::wstring> setup(const fs::path& input, bool reuse = false) {
     if (!have_support()) install_location({}, false);
-    wchar_t system[MAX_PATH];
-    UINT length = GetSystemDirectoryW(system, MAX_PATH);
-    if (!length || length >= MAX_PATH) throw std::runtime_error("Cannot locate Windows PowerShell.");
-    auto worker = source / L"scripts/prepare_windows.ps1";
-    std::vector<std::wstring> command{(fs::path(system) / L"WindowsPowerShell/v1.0/powershell.exe").wstring(),
-        L"-NoLogo", L"-NoProfile", L"-NonInteractive", L"-ExecutionPolicy", L"Bypass", L"-File", worker.wstring(),
-        L"-BuildRoot", root.wstring()};
-    if (managed) {
-        command.push_back(L"-Managed");
-        if (ready(region)) command.push_back(L"-Built");
-    }
-    command.insert(command.end(), {reuse ? L"-Reuse" : L"-Image", fs::absolute(input).wstring()});
-    return command;
+    auto c = context();
+    c.values["input"] = utf8(fs::absolute(input));
+    if (ready(region)) c.flags.insert("built");
+    if (reuse) c.flags.insert("reuse");
+    return wide(core::expand(game::commands::setup_windows, c));
 }
 
 void write_setting(const fs::path& path, const std::string& text) {
@@ -231,220 +333,98 @@ void write_setting(const fs::path& path, const std::string& text) {
     }
 }
 
-// keys.ini is the game's own settings file: the quick menu (F1) writes the same lines. The launcher changes single
-// lines and leaves the rest, comments included, as it is.
-struct Settings {
-    int scale = 1, fps = 0, look = 5, sharp = 1, wide = 0;  // wide: the picture shape, 0 4:3, 1 16:9, 2 ultrawide (the window's shape)
-    int sync = 0, counter = 0, zone = 0;                      // VSync (fast, on, off), the FPS counter (off, on, graph), the stick dead zone (%)
-    int hdr = 0, paper = 0, peak = 600;                       // HDR (off, on), its paper white (nits, 0: Windows'), its highlights (nits, 0: not raised)
-    int prompts = 0;                                          // the game's button icons: automatic, original, PlayStation, Xbox, Nintendo Switch
-    std::array<int, game::options.size()> own = defaults();  // the game's own settings (game::options): 1 on, 0 off
-    bool operator==(const Settings&) const = default;
-    static constexpr std::array<int, game::options.size()> defaults() {
-        std::array<int, game::options.size()> values{};
-        for (size_t i = 0; i < values.size(); ++i) values[i] = game::options[i].standard;
-        return values;
-    }
-};
-const char* const look_words[] = {"crisp", "crisp_edges", "soft", "soft_edges", "sharp", "sharp_edges"};
-const char* const sharp_words[] = {"soft", "sharp", "sharpest"};
-const char* const sync_words[] = {"fast", "on", "off"};
-const char* const counter_words[] = {"off", "on", "graph"};
-const int zones[] = {0, 5, 10, 15, 20, 25, 30};
-const int papers[] = {0, 80, 100, 120, 160, 200, 240, 280, 320, 400};  // as the quick menu steps them
-const int peaks[] = {0, 400, 600, 800, 1000, 1500, 2000};
-const char* const prompt_words[] = {"auto", "original", "playstation", "xbox", "switch"};
-
-fs::path keys_file() { return user / L"keys.ini"; }
+// The game's own settings file (keys.ini): its quick menu (F1) writes the same lines. The launcher changes single lines
+// and leaves the rest, comments included, as it is. launcher.ini holds what the launcher gives the game when it starts.
+fs::path keys_file() { return user / wide(game::commands::keys_file); }
 fs::path launcher_file() { return user / L"launcher.ini"; }
-
 std::string read_file(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
-std::string squash(const std::string& text) {
-    std::string out;
-    for (unsigned char c : text)
-        if (std::isalnum(c)) out += static_cast<char>(std::tolower(c));
-    return out;
-}
-std::string trim(const std::string& s) {
-    size_t a = 0, b = s.size();
-    while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
-    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
-    return s.substr(a, b - a);
-}
-// The value of a name as the game reads it: the last line that sets it wins, a line that starts with # does not count.
-std::string line_value(const std::string& text, const std::string& name) {
-    std::string found;
-    std::istringstream rows(text);
-    for (std::string row; std::getline(rows, row);) {
-        row = trim(row);
-        if (row.empty() || row[0] == '#' || row[0] == ';' || row[0] == '[') continue;
-        if (auto hash = row.find(" #"); hash != std::string::npos) row = trim(row.substr(0, hash));
-        auto eq = row.find('=');
-        if (eq != std::string::npos && squash(row.substr(0, eq)) == name) found = squash(row.substr(eq + 1));
-    }
-    return found;
-}
-// The text with the name's line set (the last one when there are several); a missing line is added at the end.
-std::string with_line(const std::string& text, const std::string& name, const std::string& line) {
-    std::vector<std::string> rows;
-    size_t pos = 0;
-    while (pos < text.size()) {
-        size_t end = text.find('\n', pos);
-        rows.push_back(text.substr(pos, end == std::string::npos ? std::string::npos : end - pos));
-        pos = end == std::string::npos ? text.size() : end + 1;
-    }
-    int found = -1;
-    for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
-        auto t = trim(rows[i]);
-        auto eq = t.find('=');
-        if (eq != std::string::npos && t[0] != '#' && t[0] != ';' && squash(t.substr(0, eq)) == name) found = i;
-    }
-    if (found >= 0) rows[found] = line + (!rows[found].empty() && rows[found].back() == '\r' ? "\r" : "");
-    else rows.push_back(line);
-    std::string out;
-    for (const auto& row : rows) out += row + "\n";
-    return out;
-}
-Settings parse_settings(const std::string& text) {
-    Settings s;
-    if (auto v = line_value(text, "scale"); v.size() == 1 && v[0] >= '1' && v[0] <= '6') s.scale = v[0] - '0';
-    if (auto v = line_value(text, "fps"); !v.empty()) {
-        int n = std::atoi(v.c_str());
-        if (n >= 70 && n <= 480) s.fps = n;
-    }
-    auto look = line_value(text, "look"), sharp = line_value(text, "sharp2d");
-    for (int i = 0; i < 6; ++i) if (look == squash(look_words[i]) || look == std::to_string(i)) s.look = i;
-    for (int i = 0; i < 3; ++i) if (sharp == sharp_words[i] || sharp == std::to_string(i)) s.sharp = i;
-    auto wide = line_value(text, "widescreen");
-    if (wide == "on" || wide == "1" || wide == "yes" || wide == "169") s.wide = 1;
-    if (game::ultrawide && (wide == "ultrawide" || wide == "2" || wide == "fill")) s.wide = 2;
-    auto sync = line_value(text, "vsync"), counter = line_value(text, "showfps"), zone = line_value(text, "stickdeadzone");
-    for (int i = 0; i < 3; ++i) if (sync == sync_words[i]) s.sync = i;
-    if (sync == "1" || sync == "yes") s.sync = 1;
-    if (sync == "0" || sync == "no") s.sync = 2;
-    for (int i = 0; i < 3; ++i) if (counter == counter_words[i] || counter == std::to_string(i)) s.counter = i;
-    if (!zone.empty() && zone.back() == '%') zone.pop_back();
-    if (zone.size() && zone.size() <= 2 && std::all_of(zone.begin(), zone.end(), ::isdigit)) s.zone = std::min(std::stoi(zone), 50);
-    auto hdr = line_value(text, "hdr"), paper = line_value(text, "hdrpaperwhite"), peak = line_value(text, "hdrpeak");
-    if (hdr == "on" || hdr == "1" || hdr == "yes" || hdr == "auto") s.hdr = 1;
-    if (paper.ends_with("nits")) paper.resize(paper.size() - 4);
-    if (paper == "windows" || paper == "auto" || paper == "0") s.paper = 0;
-    else if (paper.size() && paper.size() <= 4 && std::all_of(paper.begin(), paper.end(), ::isdigit) && std::stoi(paper) >= 40 && std::stoi(paper) <= 1000)
-        s.paper = std::stoi(paper);
-    if (peak.ends_with("nits")) peak.resize(peak.size() - 4);
-    if (peak == "off" || peak == "0" || peak == "no") s.peak = 0;
-    else if (peak.size() && peak.size() <= 5 && std::all_of(peak.begin(), peak.end(), ::isdigit) && std::stoi(peak) >= 100 && std::stoi(peak) <= 10000)
-        s.peak = std::stoi(peak);
-    auto prompts = line_value(text, "buttonprompts");
-    for (int i = 0; i < 5; ++i) if (prompts == prompt_words[i]) s.prompts = i;
-    if (prompts == "automatic") s.prompts = 0;
-    if (prompts == "game" || prompts == "ps2") s.prompts = 1;
-    if (prompts == "ps" || prompts == "psx") s.prompts = 2;
-    if (prompts == "nintendo" || prompts == "nintendoswitch") s.prompts = 4;
-    for (size_t i = 0; i < game::options.size(); ++i) {
-        auto value = line_value(text, game::options[i].key);
-        if (value == "on" || value == "1" || value == "yes") s.own[i] = 1;
-        if (value == "off" || value == "0" || value == "no") s.own[i] = 0;
-    }
-    return s;
-}
-std::string settings_text(std::string text, const Settings& was, const Settings& now) {
-    if (now.scale != was.scale) text = with_line(text, "scale", "scale = " + std::to_string(now.scale));
-    if (now.fps != was.fps) text = with_line(text, "fps", "fps = " + (now.fps ? std::to_string(now.fps) : std::string("off")));
-    if (now.look != was.look) text = with_line(text, "look", std::string("look = ") + look_words[now.look]);
-    if (now.sharp != was.sharp) text = with_line(text, "sharp2d", std::string("sharp_2d = ") + sharp_words[now.sharp]);
-    if (now.wide != was.wide)
-        text = with_line(text, "widescreen", now.wide == 2 ? "widescreen = ultrawide" : now.wide ? "widescreen = on" : "widescreen = off");
-    if (now.sync != was.sync) text = with_line(text, "vsync", std::string("vsync = ") + sync_words[now.sync]);
-    if (now.counter != was.counter) text = with_line(text, "showfps", std::string("show_fps = ") + counter_words[now.counter]);
-    if (now.zone != was.zone) text = with_line(text, "stickdeadzone", "stick_deadzone = " + std::to_string(now.zone));
-    if (now.hdr != was.hdr) text = with_line(text, "hdr", now.hdr ? "hdr = on" : "hdr = off");
-    if (now.paper != was.paper)
-        text = with_line(text, "hdrpaperwhite", "hdr_paper_white = " + (now.paper ? std::to_string(now.paper) : std::string("windows")));
-    if (now.peak != was.peak) text = with_line(text, "hdrpeak", "hdr_peak = " + (now.peak ? std::to_string(now.peak) : std::string("off")));
-    if (now.prompts != was.prompts) text = with_line(text, "buttonprompts", std::string("button_prompts = ") + prompt_words[now.prompts]);
-    for (size_t i = 0; i < game::options.size(); ++i)
-        if (now.own[i] != was.own[i])
-            text = with_line(text, game::options[i].key, std::string(game::options[i].name) + (now.own[i] ? " = on" : " = off"));
-    return text;
-}
 // A first start picks the resolution that fills this PC's screen, and made pictures only on a screen that refreshes
-// at one of the offered rates. Each step of the resolution adds the height of one of the game's pictures
-// (game::picture_lines).
-Settings automatic_settings() {
-    Settings s;
+// at one of the offered rates (core::defaults).
+core::Screen screen() {
     DEVMODEW mode{};
     mode.dmSize = sizeof(mode);
-    if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode)) {
-        const int lines = static_cast<int>(std::min<DWORD>(mode.dmPelsHeight, mode.dmPelsWidth * 3 / 4));
-        s.scale = std::clamp((lines + game::picture_lines - 1) / game::picture_lines, 1, 6);
-        const int hz = static_cast<int>(mode.dmDisplayFrequency);
-        for (int rate : {120, 180, 240})
-            if (hz >= rate - 5 && hz <= rate + 5) s.fps = rate;
-    }
-    return s;
+    if (!EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode)) return {};
+    return {static_cast<int>(mode.dmPelsWidth), static_cast<int>(mode.dmPelsHeight), static_cast<int>(mode.dmDisplayFrequency)};
 }
+core::Values plain() { return core::defaults(table, {}, game::picture_lines); }
+core::Values automatic() { return core::defaults(table, screen(), game::picture_lines); }
+core::Values parse(const std::string& keys) { return core::read(table, keys, read_file(launcher_file()), plain()); }
 // The game writes its default keys.ini only when there is none, so the launcher starts the file from the same text.
 std::string keys_text() {
     auto text = read_file(keys_file());
     if (!text.empty()) return text;
-    text = read_file(source / L"scripts/keys.ini");
+    text = read_file(source / wide(game::commands::keys_template));
     if (text.empty()) throw std::runtime_error("The launcher files are incomplete. Open the launcher again to restore them.");
-    text = settings_text(text, parse_settings(text), automatic_settings());
+    text = core::write_keys(table, text, parse(text), automatic());
     write_setting(keys_file(), text);
     return text;
 }
-Settings current_settings() {
+core::Values current_settings() {
     auto text = read_file(keys_file());
-    return text.empty() ? automatic_settings() : parse_settings(text);
+    return text.empty() ? core::read(table, "", read_file(launcher_file()), automatic()) : parse(text);
 }
-void save_settings(const Settings& wanted) {
+// The settings as wanted written where each is kept: keys.ini lines that changed, and launcher.ini.
+void save_settings(const core::Values& wanted) {
     auto text = keys_text();
-    auto was = parse_settings(text);
-    if (wanted != was) write_setting(keys_file(), settings_text(text, was, wanted));
+    auto was = parse(text);
+    bool keys = false, launcher = false;
+    for (size_t i = 0; i < table.size(); ++i)
+        if (wanted.value[i] != was.value[i]) (table[i].store == core::Store::Keys ? keys : launcher) = true;
+    if (keys) write_setting(keys_file(), core::write_keys(table, text, was, wanted));
+    if (launcher) write_setting(launcher_file(), core::write_launcher(table, read_file(launcher_file()), wanted, true));
 }
-bool fullscreen_setting() { return GetPrivateProfileIntW(L"Launcher", L"Fullscreen", 0, launcher_file().c_str()) != 0; }
 
-std::vector<std::wstring> game_command(bool verify, bool fullscreen = false) {
+std::vector<std::string> extra_arguments() {
+    // For tests: more arguments for the game, separated by spaces (--frames 600 ends a PlayStation 2 game's run by itself).
+    std::vector<std::string> out;
+    std::istringstream words(utf8(env(GAME_ENV_W L"_GAME_ARGS")));
+    for (std::string word; words >> word;) out.push_back(word);
+    return out;
+}
+std::vector<std::wstring> game_command(bool verify, const core::Values* run = nullptr) {
     auto selected = playable();
     if (selected.empty()) throw std::runtime_error("Choose the image of your " GAME_DISC " disc to complete setup first.");
-    std::vector<std::wstring> args{(selected / runner).wstring(), L"--disc", disc_image, L"--game-dir", GAME_GAME_DIR_W};
-    if (verify) {
-        args.insert(args.end(), {L"--frames", L"600"});
-        return args;
+    auto c = context();
+    c.values["region"] = utf8(selected);
+    if (!verify) {
+        for (auto folder : game::commands::folders_made) fs::create_directories(user / wide(folder));
+        keys_text();
     }
-    fs::create_directories(user / L"Memory Cards");
-    keys_text();
-    args.insert(args.end(), {fullscreen ? L"--fullscreen" : L"--window", L"--quick-dir", user.wstring(),
-                             L"--memcard", (user / L"Memory Cards/" GAME_MEMORY_CARD_W).wstring()});
-    // For tests: more ps2run arguments, separated by spaces (--frames 600 ends the run by itself).
-    std::wistringstream extra(env(GAME_ENV_W L"_GAME_ARGS"));
-    for (std::wstring word; extra >> word;) args.push_back(word);
-    return args;
+    c.lists["settings"] = core::game_arguments(table, run ? *run : current_settings());
+    c.lists["extra"] = extra_arguments();
+    return wide(verify ? core::expand(game::commands::verify_windows, c) : core::expand(game::commands::play_windows, c));
+}
+fs::path game_folder(bool verify) {
+    auto c = context();
+    c.values["region"] = utf8(playable());
+    return wide(core::fill(verify ? game::commands::verify_folder : game::commands::play_folder, c));
 }
 
 void start(const std::vector<std::wstring>& args, bool install, bool verify = false, const wchar_t* run_log = L"play.log") {
     updates::cancel();
-    auto logs = managed ? data / L"logs" : root;
+    environment();
+    auto logs = layout.logs;
     fs::create_directories(logs);
+    if (install) fs::create_directories(root);  // a build was tried for this version (WM_APP + 1)
     log_path = logs / (install ? L"setup.log" : verify ? L"verify.log" : run_log);
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE log = CreateFileW(log_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (log == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot write the log in the game data folder.");
     HANDLE input = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
-    STARTUPINFOW si{sizeof(si)};
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = input;
     si.hStdOutput = si.hStdError = log;
     std::wstring line;
     for (const auto& arg : args) { if (!line.empty()) line += L' '; line += quote(arg); }
     PROCESS_INFORMATION pi{};
-    auto working = install ? source : playable();
-    if (working.empty()) working = source;
+    auto working = install ? source : game_folder(verify);
+    if (working.empty() || !fs::is_directory(working)) working = source;
     BOOL ok = CreateProcessW(args[0].c_str(), line.data(), nullptr, nullptr, TRUE,
                              CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, working.c_str(), &si, &pi);
     CloseHandle(log);
@@ -466,7 +446,7 @@ void start(const std::vector<std::wstring>& args, bool install, bool verify = fa
     child = pi.hProcess;
     preparing = install;
     log_seen = 0;
-    log_rest.clear(); log_step.clear(); log_line.clear();
+    progress = {};
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
 }
@@ -495,7 +475,7 @@ int managed_prepare(const std::vector<std::wstring>& args) {
         return 0;
     }
     // Without the image the build starts again from the copy an installation kept.
-    auto retained = fs::is_regular_file(region / disc_image) ? region : previous;
+    auto retained = fs::is_regular_file(region / GAME_GAME_DIR_W L"/disc.iso") ? region : previous;
     if (image.empty() && retained.empty()) throw std::runtime_error("Select the image of your " GAME_DISC " disc (" GAME_SERIAL ") to build.");
     std::puts("progress 0.01 Preparing the launcher files");
     std::fflush(stdout);
@@ -518,86 +498,41 @@ int managed_prepare(const std::vector<std::wstring>& args) {
     return int(code);
 }
 
+int setting_index(std::string_view name) {
+    for (size_t i = 0; i < table.size(); ++i)
+        if (table[i].name == name) return static_cast<int>(i);
+    return -1;
+}
 int managed_play(const std::vector<std::wstring>& args) {
     if (!ready(region)) throw std::runtime_error("Set up your " GAME_DISC " disc before pressing Play.");
     if (!have_support()) install_location({}, false);
-    bool fullscreen = env(L"RECOMPLAUNCHER_MODE") == L"bigpicture";
-    auto was = parse_settings(keys_text());
-    auto settings = was;
-    auto word = [](const std::wstring& arg, size_t from) {
-        std::string out;
-        for (wchar_t c : arg.substr(from)) out += c < 128 ? static_cast<char>(c) : '?';
-        return out;
-    };
+    auto text = keys_text();
+    auto was = parse(text);
+    auto kept = was, run = was;
+    // The window as RecompLauncher's mode wants it, for this run; launcher.ini's choice is the launcher's own window's.
+    if (int window = setting_index("window"); window >= 0)
+        run.value[window] = env(L"RECOMPLAUNCHER_MODE") == L"bigpicture" ? "1" : "0";
+    std::vector<std::string> words, ignored;
     for (size_t i = 1; i < args.size(); ++i) {
-        const auto& arg = args[i];
-        bool known = false;
-        if (arg == L"--fullscreen" || arg == L"--windowed") { fullscreen = arg == L"--fullscreen"; known = true; }
-        else if (arg.starts_with(L"--scale=") && arg.size() == 9 && arg[8] >= L'1' && arg[8] <= L'6') { settings.scale = arg[8] - L'0'; known = true; }
-        else if (arg == L"--fps=off" || arg == L"--fps=60") { settings.fps = 0; known = true; }
-        else if (arg == L"--fps=120" || arg == L"--fps=180" || arg == L"--fps=240") { settings.fps = std::stoi(arg.substr(6)); known = true; }
-        else if (arg.starts_with(L"--look=")) {
-            for (int n = 0; n < 6; ++n) if (word(arg, 7) == look_words[n]) { settings.look = n; known = true; }
-        } else if (arg.starts_with(L"--sharp-2d=")) {
-            for (int n = 0; n < 3; ++n) if (word(arg, 11) == sharp_words[n]) { settings.sharp = n; known = true; }
-        } else if (arg == L"--aspect=4:3" || arg == L"--aspect=16:9" || (game::ultrawide && arg == L"--aspect=ultrawide")) {
-            settings.wide = arg == L"--aspect=ultrawide" ? 2 : arg == L"--aspect=16:9" ? 1 : 0;
-            known = true;
-        }
-        else if (arg.starts_with(L"--vsync=")) {
-            for (int n = 0; n < 3; ++n) if (word(arg, 8) == sync_words[n]) { settings.sync = n; known = true; }
-        } else if (arg.starts_with(L"--fps-counter=")) {
-            for (int n = 0; n < 3; ++n) if (word(arg, 14) == counter_words[n]) { settings.counter = n; known = true; }
-        } else if (arg.starts_with(L"--stick-deadzone=")) {
-            for (int z : zones) if (word(arg, 17) == std::to_string(z)) { settings.zone = z; known = true; }
-        } else if (arg == L"--hdr=off" || arg == L"--hdr=on") { settings.hdr = arg == L"--hdr=on"; known = true; }
-        else if (arg.starts_with(L"--hdr-paper-white=")) {
-            for (int n : papers) if (word(arg, 18) == (n ? std::to_string(n) : "windows")) { settings.paper = n; known = true; }
-        } else if (arg.starts_with(L"--hdr-peak=")) {
-            for (int n : peaks) if (word(arg, 11) == (n ? std::to_string(n) : "off")) { settings.peak = n; known = true; }
-        } else if (arg.starts_with(L"--button-prompts=")) {
-            for (int n = 0; n < 5; ++n) if (word(arg, 17) == prompt_words[n]) { settings.prompts = n; known = true; }
-        }
-        for (size_t n = 0; n < game::options.size(); ++n)
-            if (arg == std::wstring(game::options[n].flag) + L"=on" || arg == std::wstring(game::options[n].flag) + L"=off") {
-                settings.own[n] = arg.ends_with(L"=on");
-                known = true;
-            }
-        if (!known) throw std::runtime_error("Unsupported Play option. Review your RecompLauncher launch options.");
+        std::string word;
+        for (wchar_t c : args[i]) word += c < 128 ? static_cast<char>(c) : '?';
+        words.push_back(word);
     }
-    if (settings != was) save_settings(settings);
-    start(game_command(false, fullscreen), false);
+    if (!core::apply_play(table, words, kept, run, false, ignored).empty())
+        throw std::runtime_error("Unsupported Play option. Review your RecompLauncher launch options.");
+    if (kept != was) save_settings(kept);
+    start(game_command(false, &run), false);
     WaitForSingleObject(child, INFINITE);
     return int(finish());
 }
 
-// The Standard installation registered in this Windows account: its folder and launcher number, or none if its
-// launcher is gone.
-struct Registered {
-    DWORD build = 0;
-    fs::path folder, exe;
-};
-Registered registered() {
-    auto prefs = bundle::registry_key();
-    Registered found;
-    DWORD size = sizeof(found.build);
-    if (RegGetValueW(HKEY_CURRENT_USER, prefs.c_str(), L"InstalledBuild", RRF_RT_REG_DWORD, nullptr, &found.build, &size) != ERROR_SUCCESS
-        || !found.build) return {};
-    wchar_t base[32768];
-    DWORD bytes = sizeof(base);
-    if (RegGetValueW(HKEY_CURRENT_USER, prefs.c_str(), L"InstallDir", RRF_RT_REG_SZ, nullptr, base, &bytes) != ERROR_SUCCESS) return {};
-    found.folder = base;
-    found.exe = found.folder / std::to_wstring(found.build) / (std::wstring(app_name) + L".exe");
-    if (!found.folder.is_absolute() || !fs::is_regular_file(found.exe)) return {};
-    return found;
-}
 bool open(const fs::path& exe) {
     return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, nullptr, SW_SHOW)) > 32;
 }
 
 // An older launcher opened by hand hands over to the newest Standard installation.
 bool open_installed_version() {
-    auto installed = registered();
+    auto installed = install::registered();
     return installed.build > LAUNCHER_BUILD_NUMBER && open(installed.exe);
 }
 
@@ -606,7 +541,7 @@ bool open_installed_version() {
 // launcher beside it, which then builds the game again from the disc image the installation kept). No, or an
 // installation this account no longer has, leaves the choice of a new or portable installation.
 bool hand_over_to_installation() {
-    auto installed = registered();
+    auto installed = install::registered();
     if (!installed.build) return false;
     if (installed.build >= LAUNCHER_BUILD_NUMBER) return open(installed.exe);
     if (FindWindowW(bundle::window_class().c_str(), nullptr)) {
@@ -615,102 +550,85 @@ bool hand_over_to_installation() {
         return true;
     }
     auto question = std::wstring(L"An earlier version of " GAME_APP_W L" is installed on this PC, in\n") +
-        installed.folder.wstring() + L"\n\nUpdate it to " LAUNCHER_VERSION_W L"? Your saves and settings are kept. If this "
+        installed.root.wstring() + L"\n\nUpdate it to " LAUNCHER_VERSION_W L"? Your saves and settings are kept. If this "
         L"version changes the game itself, it is built again once from the disc image your installation kept.\n\n"
         L"Choose No to set up a separate installation instead.";
     if (MessageBoxW(nullptr, question.c_str(), app_name, MB_YESNO | MB_ICONQUESTION) != IDYES) return false;
-    auto launcher = bundle::install(L"Standard", installed.folder);
+    auto launcher = install::standard(installed.root);
     if (launcher.empty()) return false;
     bundle::open_launcher(launcher);
     return true;
 }
 
-bool build_name(const std::wstring& name) {
-    return name.size() == 16 && name.find_first_not_of(L"0123456789abcdef") == std::wstring::npos;
+// Which of these folder names a launcher has compiled in (in UTF-16, as the build id and the sources' digest are).
+std::string named_in(const fs::path& exe, const std::vector<std::string>& names) {
+    auto bytes = read_file(exe);
+    for (const auto& name : names) {
+        std::string needle;
+        for (char c : name) { needle += c; needle += '\0'; }
+        if (bytes.find(needle) != std::string::npos) return name;
+    }
+    return {};
 }
-int launcher_number(const std::wstring& name) {
-    if (name.empty() || name.size() > 9 || name[0] == L'0' || name.find_first_not_of(L"0123456789") != std::wstring::npos) return 0;
-    return std::stoi(name);
-}
-// A folder is renamed before it is removed: Windows refuses to rename one in use (a game or launcher running from it),
-// so nothing is removed from under a running program, and a removal cut short leaves no folder that looks whole.
-void retire(const fs::path& folder) {
+std::vector<std::string> folders_named(const fs::path& base) {
+    std::vector<std::string> out;
     std::error_code ec;
-    auto parked = folder.parent_path() / (L".old-" + folder.filename().wstring());
-    if (fs::exists(parked, ec)) return;
-    fs::rename(folder, parked, ec);
-    if (!ec) fs::remove_all(parked, ec);
+    for (const auto& entry : fs::directory_iterator(base, ec)) {
+        auto name = utf8(entry.path().filename());
+        if (core::build_name(name) && entry.is_directory(ec)) out.push_back(name);
+    }
+    return out;
 }
 
 // Once the game is built, an installation keeps that build and the one before it, so the previous version still
 // opens from its own launcher; older builds go, and in a Standard installation the launchers older than the previous
-// version's. Each launcher has its build's folder name compiled in. Builds in an installation that was moved, a
-// newer launcher's, and RecompLauncher's library are left alone.
-void prune_builds() {
+// version's (core::tidy). Each launcher has its build's folder name compiled in. Builds in an installation that was
+// moved, a newer launcher's, and RecompLauncher's library are left alone.
+std::vector<fs::path> prune_builds() {
     std::error_code ec;
     auto base = root.parent_path();
-    std::vector<std::wstring> builds;
-    std::vector<fs::path> leftovers;
-    for (const auto& entry : fs::directory_iterator(base, ec)) {
-        auto name = entry.path().filename().wstring();
-        if (name.starts_with(L".old-")) leftovers.push_back(entry.path());
-        else if (build_name(name) && entry.is_directory(ec)) builds.push_back(name);
-    }
-    auto current = root.filename().wstring();
-    std::wstring before;
-    struct Launcher { int number; fs::path folder; std::wstring build; };
-    std::vector<Launcher> launchers;
-    int own = 0, rollback = 0;
-    if (!portable) {
-        auto app = bundle::executable().parent_path();
-        own = launcher_number(app.filename().wstring());
+    std::vector<core::Launcher> launchers;
+    int own = 0;
+    if (layout.mode == core::Mode::Standard) {
+        auto app = layout.program_dir;
+        own = core::launcher_number(utf8(app.filename()));
         if (own) {
+            auto builds = folders_named(base);
             for (const auto& entry : fs::directory_iterator(app.parent_path(), ec)) {
-                int number = launcher_number(entry.path().filename().wstring());
+                int number = core::launcher_number(utf8(entry.path().filename()));
                 auto exe = entry.path() / (std::wstring(app_name) + L".exe");
-                if (!number || !fs::is_regular_file(exe, ec) || !fs::is_regular_file(entry.path() / L"installed.txt", ec)) continue;
-                if (number > own) return;  // a newer launcher looks after this installation
-                Launcher found{number, entry.path(), {}};
-                auto bytes = read_file(exe);
-                for (const auto& build : builds) {
-                    std::string needle;
-                    for (wchar_t c : build) { needle += static_cast<char>(c); needle += '\0'; }
-                    if (bytes.find(needle) != std::string::npos) { found.build = build; break; }
-                }
-                launchers.push_back(found);
+                if (!number || !fs::is_regular_file(exe, ec) || !fs::is_regular_file(entry.path() / core::standard_marker, ec)) continue;
+                launchers.push_back({number, entry.path(), named_in(exe, builds)});
             }
-            for (const auto& l : launchers)
-                if (l.number < own && l.number > rollback && !l.build.empty() && l.build != current && ready(base / l.build / serial)) {
-                    rollback = l.number;
-                    before = l.build;
-                }
         }
     }
-    if (before.empty()) {
-        fs::path found;
-        find_previous(base, found);
-        if (!found.empty()) before = found.parent_path().filename().wstring();
-    }
-    for (const auto& folder : leftovers) fs::remove_all(folder, ec);
-    for (const auto& build : builds)
-        if (build != current && build != before) retire(base / build);
+    auto tidy = core::tidy(base, root, game::commands::region, ready_rule(), own, launchers);
+    core::clear_leftovers(base);
+    for (const auto& build : tidy.builds) core::retire(build);
+    for (const auto& folder : tidy.launchers) core::retire(folder);
+    std::vector<fs::path> kept;
     for (const auto& l : launchers)
-        if (l.number < own && (rollback ? l.number < rollback : l.build != current && l.build != before)) retire(l.folder);
+        if (std::find(tidy.launchers.begin(), tidy.launchers.end(), l.folder) == tidy.launchers.end())
+            kept.push_back(l.folder / (std::wstring(app_name) + L".exe"));
+    return kept;
 }
-// Under RecompLauncher each release replaces the last in one support folder of its own ({data}/cache/support/<digest>),
-// which only that release uses: the others go.
-void prune_support() {
+// Each release unpacks its files into a folder of its own (source); the others go, but a kept launcher's.
+void prune_support(const std::vector<fs::path>& kept_launchers) {
     std::error_code ec;
-    auto own = source.parent_path();
-    for (const auto& entry : fs::directory_iterator(own.parent_path(), ec))
-        if (entry.path() != own && build_name(entry.path().filename().wstring()) && entry.is_directory(ec)) retire(entry.path());
+    auto parent = source.parent_path();
+    auto names = folders_named(parent);
+    std::vector<std::string> keep{utf8(source.filename())};
+    for (const auto& exe : kept_launchers)
+        if (auto name = named_in(exe, names); !name.empty()) keep.push_back(name);
+    core::clear_leftovers(parent);
+    for (const auto& name : names)
+        if (std::find(keep.begin(), keep.end(), name) == keep.end()) core::retire(parent / wide(name));
 }
 // Tidying never stops the launcher: what could not be removed now is left for the next time.
 void prune() {
     if (standalone || !ready(region)) return;
     try {
-        prune_builds();
-        if (managed) prune_support();
+        prune_support(prune_builds());
     } catch (...) {}
 }
 
@@ -727,34 +645,37 @@ int index_of(HWND box, int value) {
 int selected(HWND box) {
     return static_cast<int>(SendMessageW(box, CB_GETITEMDATA, SendMessageW(box, CB_GETCURSEL, 0, 0), 0));
 }
+// The lists show each setting's value; a number that is none of the choices is added to its list, as it is read.
 void read_settings() {
-    auto s = current_settings();
-    SendMessageW(window_mode, CB_SETCURSEL, fullscreen_setting() ? 1 : 0, 0);
-    SendMessageW(resolution, CB_SETCURSEL, index_of(resolution, s.scale), 0);
-    if (index_of(frame_rate, s.fps) == -1) item(frame_rate, s.fps, (std::to_wstring(s.fps) + L" fps").c_str());
-    SendMessageW(frame_rate, CB_SETCURSEL, index_of(frame_rate, s.fps), 0);
-    SendMessageW(picture_look, CB_SETCURSEL, index_of(picture_look, s.look), 0);
-    SendMessageW(sharp_2d, CB_SETCURSEL, index_of(sharp_2d, s.sharp), 0);
-    SendMessageW(aspect_ratio, CB_SETCURSEL, index_of(aspect_ratio, s.wide), 0);
-    SendMessageW(vsync, CB_SETCURSEL, index_of(vsync, s.sync), 0);
-    SendMessageW(fps_counter, CB_SETCURSEL, index_of(fps_counter, s.counter), 0);
-    if (index_of(dead_zone, s.zone) == -1) item(dead_zone, s.zone, (std::to_wstring(s.zone) + L"%").c_str());
-    SendMessageW(dead_zone, CB_SETCURSEL, index_of(dead_zone, s.zone), 0);
-    SendMessageW(hdr, CB_SETCURSEL, index_of(hdr, s.hdr), 0);
-    if (index_of(hdr_paper, s.paper) == -1) item(hdr_paper, s.paper, (std::to_wstring(s.paper) + L" nits").c_str());
-    SendMessageW(hdr_paper, CB_SETCURSEL, index_of(hdr_paper, s.paper), 0);
-    if (index_of(hdr_peak, s.peak) == -1) item(hdr_peak, s.peak, (L"Up to " + std::to_wstring(s.peak) + L" nits").c_str());
-    SendMessageW(hdr_peak, CB_SETCURSEL, index_of(hdr_peak, s.peak), 0);
-    SendMessageW(button_prompts, CB_SETCURSEL, index_of(button_prompts, s.prompts), 0);
-    for (size_t i = 0; i < game::options.size(); ++i)
-        SendMessageW(option_fields[i], CB_SETCURSEL, index_of(option_fields[i], s.own[i]), 0);
+    auto values = current_settings();
+    for (auto& f : fields) {
+        const auto& value = values.value[f.setting];
+        auto at = std::find(f.values.begin(), f.values.end(), value);
+        if (at == f.values.end()) {
+            item(f.box, static_cast<int>(f.values.size()), wide(core::label_of(table[f.setting], value)).c_str());
+            f.values.push_back(value);
+            at = f.values.end() - 1;
+        }
+        SendMessageW(f.box, CB_SETCURSEL, index_of(f.box, static_cast<int>(at - f.values.begin())), 0);
+    }
 }
-void store_settings() {
-    Settings s{selected(resolution), selected(frame_rate), selected(picture_look), selected(sharp_2d), selected(aspect_ratio),
-               selected(vsync), selected(fps_counter), selected(dead_zone), selected(hdr), selected(hdr_paper), selected(hdr_peak),
-               selected(button_prompts)};
-    for (size_t i = 0; i < game::options.size(); ++i) s.own[i] = selected(option_fields[i]);
-    save_settings(s);
+// A list changed. A launcher.ini setting is written alone (keys.ini is made only when one of its own changes); for a
+// keys.ini setting, every keys.ini list is written where it differs from the file, as 1.1.0 did.
+void store_settings(const Field& changed) {
+    auto values = current_settings();
+    if (table[changed.setting].store == core::Store::Launcher) {
+        values.value[changed.setting] = changed.values[selected(changed.box)];
+        write_setting(launcher_file(), core::write_launcher(table, read_file(launcher_file()), values, true));
+        return;
+    }
+    for (const auto& f : fields)
+        if (table[f.setting].store == core::Store::Keys) values.value[f.setting] = f.values[selected(f.box)];
+    save_settings(values);
+}
+const Field* field_of(HWND box) {
+    for (const auto& f : fields)
+        if (f.box == box) return &f;
+    return nullptr;
 }
 
 void refresh(const wchar_t* message = nullptr) {
@@ -781,10 +702,7 @@ void refresh(const wchar_t* message = nullptr) {
     EnableMenuItem(options, 106, MF_BYCOMMAND | (idle && !current ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(options, 107, MF_BYCOMMAND | (idle && !managed ? MF_ENABLED : MF_GRAYED));
     CheckMenuItem(options, 105, MF_BYCOMMAND | (updates::automatic() ? MF_CHECKED : MF_UNCHECKED));
-    for (auto control : {window_mode, resolution, frame_rate, aspect_ratio, picture_look, sharp_2d, vsync, fps_counter, dead_zone, hdr, hdr_paper,
-                         hdr_peak, button_prompts})
-        EnableWindow(control, idle && !standalone);
-    for (auto control : option_fields) EnableWindow(control, idle && !standalone);
+    for (const auto& f : fields) EnableWindow(f.box, idle && !standalone);
     EnableWindow(log_button, !log_path.empty());
     EnableWindow(keys_button, idle && !standalone);
     EnableWindow(saves_button, !standalone);
@@ -800,7 +718,7 @@ void click(bool disc = false, bool reuse = false, fs::path input = {}) {
     if (child) return;
     if (!disc && !reuse) {
         if (playable().empty()) return;
-        start(game_command(false, fullscreen_setting()), false);
+        start(game_command(false), false);
         refresh(L"Playing. Close the game to return here.");
         ShowWindow(main_window, SW_MINIMIZE);
     } else {
@@ -816,40 +734,25 @@ void click(bool disc = false, bool reuse = false, fs::path input = {}) {
     SetTimer(main_window, 1, 300, nullptr);
 }
 
-// The setup worker prints "progress <0-1> <step>" lines between the tools' own output. The status line shows the
-// latest step; the log is read on from where the last look ended.
+// The setup worker prints "progress <0-1> <step>" lines between the tools' own output (core::Progress). The status line
+// shows the latest step; the log is read on from where the last look ended.
 void build_progress(bool failed = false) {
     std::ifstream stream(log_path, std::ios::binary);
-    if (!stream) return;
-    stream.seekg(log_seen);
-    std::string more{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
-    log_seen += static_cast<std::streamoff>(more.size());
-    log_rest += more;
-    size_t from = 0;
-    for (size_t end; (end = log_rest.find('\n', from)) != std::string::npos; from = end + 1) {
-        auto line = log_rest.substr(from, end - from);
-        while (!line.empty() && line.back() == '\r') line.pop_back();
-        // A download meter rewrites its line: what stands after the last carriage return is what a console shows.
-        if (auto cr = line.rfind('\r'); cr != std::string::npos) line.erase(0, cr + 1);
-        line = trim(line);
-        if (line.starts_with("progress ")) log_step = line.substr(9);
-        else if (!line.empty()) log_line = line;
+    if (stream) {
+        stream.seekg(log_seen);
+        std::string more{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+        log_seen += static_cast<std::streamoff>(more.size());
+        progress.feed(more);
     }
-    log_rest.erase(0, from);
-    auto wide = [](const std::string& text) {
-        wchar_t label[512]{};
-        MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(std::min<size_t>(text.size(), 160)), label, 511);
-        return std::wstring(label);
-    };
+    auto shown = [](const std::string& text) { return wide(std::string_view(text).substr(0, 160)); };
     if (failed) {
-        if (!log_line.empty()) SetWindowTextW(status, (L"Setup stopped. Open Log for details.\r\n" + wide(log_line)).c_str());
+        progress.finish();
+        if (!progress.last.empty()) SetWindowTextW(status, (L"Setup stopped. Open Log for details.\r\n" + shown(progress.last)).c_str());
         return;
     }
-    if (log_step.empty()) return;
-    char* label = nullptr;
-    const double done = std::strtod(log_step.c_str(), &label);
-    const int percent = std::clamp(static_cast<int>(done * 100 + 0.5), 0, 100);
-    SetWindowTextW(status, (L"Building from your disc  ·  " + std::to_wstring(percent) + L"%\r\n" + wide(trim(label))).c_str());
+    if (progress.fraction < 0) return;
+    const int percent = std::clamp(static_cast<int>(progress.fraction * 100 + 0.5), 0, 100);
+    SetWindowTextW(status, (L"Building from your disc  ·  " + std::to_wstring(percent) + L"%\r\n" + shown(progress.step)).c_str());
 }
 
 void show_page(int command) {
@@ -875,6 +778,28 @@ void show_page(int command) {
         break;
     }
 }
+
+// The settings of one page, in the order of their slots, each a row 45 apart from `top`, with control ids from 300 by
+// their place in game::settings. Returns the place below the last.
+int settings_page(Page page, int top) {
+    std::vector<size_t> on_page;
+    for (size_t i = 0; i < table.size(); ++i)
+        if (table[i].page == static_cast<int>(page)) on_page.push_back(i);
+    std::stable_sort(on_page.begin(), on_page.end(), [](size_t a, size_t b) { return table[a].slot < table[b].slot; });
+    int y = top;
+    for (size_t i : on_page) {
+        const auto& s = table[i];
+        Field f{view::field(page, wide(s.label).c_str(), 300 + static_cast<int>(i), y), i, {}};
+        for (const auto& choice : s.choices) {
+            item(f.box, static_cast<int>(f.values.size()), wide(choice.label).c_str());
+            f.values.emplace_back(choice.value);
+        }
+        fields.push_back(std::move(f));
+        y += 45;
+    }
+    return y;
+}
+
 LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     try {
         switch (msg) {
@@ -901,64 +826,12 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
             view::button(Page::Display, L"Display", view::Display, 375, 118, 143, 33);
             view::button(Page::Display, L"Picture", view::Picture, 526, 118, 143, 33);
-            window_mode = view::field(Page::Display, L"Window mode", 110, 177);
-            item(window_mode, 0, L"Windowed");
-            item(window_mode, 1, L"Fullscreen");
-            resolution = view::field(Page::Display, L"Resolution", 111, 222);
-            // each step adds the height of one of the game's pictures (automatic_settings)
-            for (int scale = 1; scale <= 6; ++scale) item(resolution, scale, game::picture_sizes[scale - 1]);
-            frame_rate = view::field(Page::Display, L"Frame rate", 113, 267);
-            item(frame_rate, 0, L"Original (60 fps)");
-            for (int rate : {120, 180, 240})
-                item(frame_rate, rate, (std::to_wstring(rate) + L" fps").c_str());
-            aspect_ratio = view::field(Page::Display, L"Aspect ratio", 118, 312);
-            item(aspect_ratio, 0, L"Original (4:3)");
-            item(aspect_ratio, 1, L"Widescreen (16:9)");
-            if (game::ultrawide) item(aspect_ratio, 2, L"Ultrawide (fills the window)");
-            vsync = view::field(Page::Display, L"VSync", 119, 357);
-            item(vsync, 0, L"Fast (no tearing, no waiting)");
-            item(vsync, 1, L"On (waits for the screen)");
-            item(vsync, 2, L"Off (tearing allowed)");
-            // The game's own settings (game::options), each below the launcher's own on its page, with control ids
-            // from 128. Returns the place of what follows them.
-            auto own_settings = [](Page page, int y) {
-                for (size_t i = 0; i < game::options.size(); ++i)
-                    if (game::options[i].page == page) {
-                        option_fields[i] = view::field(page, game::options[i].label, 128 + static_cast<int>(i), y);
-                        for (int n : {0, 1}) item(option_fields[i], game::options[i].values[n], game::options[i].labels[n]);
-                        y += 45;
-                    }
-                return y;
-            };
             // The note fills the page below the settings, however many the game has.
-            const int hint_top = own_settings(Page::Display, 402) - 1;
+            const int hint_top = settings_page(Page::Display, 177) - 1;
             display_hint = view::label(Page::Display, L"", 376, hint_top, 562, 489 - hint_top);
 
-            picture_look = view::field(Page::Picture, L"Picture look", 112, 177);
-            item(picture_look, 5, L"Sharp + smooth edges");
-            item(picture_look, 4, L"Sharp");
-            item(picture_look, 0, L"Crisp");
-            item(picture_look, 1, L"Crisp + smooth edges");
-            item(picture_look, 2, L"Soft");
-            item(picture_look, 3, L"Soft + smooth edges");
-            sharp_2d = view::field(Page::Picture, L"Text and menus", 117, 222);
-            item(sharp_2d, 0, L"Soft");
-            item(sharp_2d, 1, L"Sharp");
-            item(sharp_2d, 2, L"Sharpest");
-            fps_counter = view::field(Page::Picture, L"FPS counter", 120, 267);
-            item(fps_counter, 0, L"Off");
-            item(fps_counter, 1, L"Frame rates");
-            item(fps_counter, 2, L"Rates and frame times");
-            hdr = view::field(Page::Picture, L"HDR", 124, 312);
-            item(hdr, 0, L"Off");
-            item(hdr, 1, L"On (needs Windows' Use HDR)");
-            hdr_paper = view::field(Page::Picture, L"HDR paper white", 125, 357);
-            item(hdr_paper, 0, L"Windows' SDR brightness");
-            for (int n : papers) if (n) item(hdr_paper, n, (std::to_wstring(n) + L" nits").c_str());
-            hdr_peak = view::field(Page::Picture, L"HDR highlights", 126, 402);
-            item(hdr_peak, 0, L"Not raised");
-            for (int n : peaks) if (n) item(hdr_peak, n, (L"Up to " + std::to_wstring(n) + L" nits").c_str());
-            view::label(Page::Picture, L"During play, F1 opens the quick menu with the same settings.", 376, 446, 548, 28);
+            const int picture_note = settings_page(Page::Picture, 177) - 1;
+            view::label(Page::Picture, L"During play, F1 opens the quick menu with the same settings.", 376, picture_note, 548, 28);
 
             view::label(Page::Game,
                         L"The game saves to a " GAME_SYSTEM_W L" memory card file. F5 makes a quick save of the "
@@ -973,23 +846,13 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
             // below the two device cards drawn at the top of the page (launcher_view::input_devices)
             constexpr int controls_top = view::device_cards_bottom + 16;
-            dead_zone = view::field(Page::Controls, L"Stick dead zone", 121, controls_top);
-            item(dead_zone, 0, L"The game's own");
-            for (int z : zones)
-                if (z) item(dead_zone, z, (std::to_wstring(z) + L"%").c_str());
-            button_prompts = view::field(Page::Controls, L"Button prompts", 127, controls_top + 45);
-            item(button_prompts, 0, L"Automatic (as your controller)");
-            item(button_prompts, 1, L"The game's own");
-            item(button_prompts, 2, L"PlayStation");
-            item(button_prompts, 3, L"Xbox");
-            item(button_prompts, 4, L"Nintendo Switch");
-            const int controls_more = own_settings(Page::Controls, controls_top + 90) - (controls_top + 90);
+            const int controls_end = settings_page(Page::Controls, controls_top);
             view::label(Page::Controls,
                         L"A controller works as soon as it is plugged in. Edit keys opens keys.ini, where each button "
                         L"of the game's controller has its keys and mouse buttons.",
-                        376, controls_top + controls_more + 92, 562, 42);
-            keys_button = view::button(Page::Controls, L"Edit keys…", 108, 375, controls_top + controls_more + 142, 240, 40);
-            controls_hint = view::label(Page::Controls, L"", 632, controls_top + controls_more + 152, 306, 24);
+                        376, controls_end + 2, 562, 42);
+            keys_button = view::button(Page::Controls, L"Edit keys…", 108, 375, controls_end + 52, 240, 40);
+            controls_hint = view::label(Page::Controls, L"", 632, controls_end + 62, 306, 24);
 
             change_folder = view::button(Page::Build, L"Choose installation folder…", 107, 375, 140, 270, 38);
             alternate_disc = view::button(Page::Build, L"Set up from disc…", 151, 653, 140, 285, 38);
@@ -1042,7 +905,8 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_GETMINMAXINFO: {
             auto limits = reinterpret_cast<MINMAXINFO *>(lp);
-            MONITORINFO m{sizeof(m)};
+            MONITORINFO m{};
+            m.cbSize = sizeof(m);
             GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &m);
             const int dpi = view::window_dpi(h);
             limits->ptMinTrackSize.x = std::min<LONG>(MulDiv(740, dpi, 96), m.rcWork.right - m.rcWork.left);
@@ -1088,7 +952,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (LOWORD(wp) == 102) open_text(h, log_path);
             if (LOWORD(wp) == 123 && !standalone) {
-                fs::create_directories(user / L"Memory Cards");
+                for (auto folder : game::commands::folders_made) fs::create_directories(user / wide(folder));
                 ShellExecuteW(h, L"open", user.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             }
             if (LOWORD(wp) == 108 && !standalone && !child && !reserved) {
@@ -1098,9 +962,9 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (LOWORD(wp) == 109 && !child && !reserved && ready(region)) click(false, true, region);
             if (LOWORD(wp) == 103 && !managed && !child && !reserved) {
                 if (standalone) {
-                    auto installed = bundle::install(L"Existing");
-                    if (!installed.empty()) {
-                        bundle::open_launcher(installed);
+                    auto registered = install::registered();
+                    if (auto choice = install::ask(h, L"Existing", registered.build ? registered.root : fs::path{})) {
+                        bundle::open_launcher(install::existing(choice->folder));
                         DestroyWindow(h);
                     }
                 } else click(false, true);
@@ -1123,20 +987,13 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 read_settings();
                 refresh();
             }
-            if (HIWORD(wp) == CBN_SELCHANGE && !child && !standalone) {
-                if (LOWORD(wp) == 110) {
-                    fs::create_directories(user);
-                    if (!WritePrivateProfileStringW(L"Launcher", L"Fullscreen", selected(window_mode) ? L"1" : L"0", launcher_file().c_str()))
-                        throw std::runtime_error("Windows could not save the setting to the game folder.");
-                }
-                if (LOWORD(wp) == 111 || LOWORD(wp) == 112 || LOWORD(wp) == 113 || LOWORD(wp) == 117 || LOWORD(wp) == 118 ||
-                    (LOWORD(wp) >= 119 && LOWORD(wp) <= 121) || (LOWORD(wp) >= 124 && LOWORD(wp) <= 129)) store_settings();
-            }
+            if (HIWORD(wp) == CBN_SELCHANGE && !child && !standalone)
+                if (auto changed = field_of(reinterpret_cast<HWND>(lp))) store_settings(*changed);
             return 0;
         case WM_APP + 1:
             if (!standalone && !install_location()) return 0;
             if (!pending_disc.empty()) click(true, false, pending_disc);
-            else if (!managed && !standalone && !ready(region) && !previous.empty() && !fs::exists(root / L"setup.log"))
+            else if (!managed && !standalone && !ready(region) && !previous.empty() && !fs::exists(root))
                 click(false, true);
             else if (!child) prune();
             if (IsWindow(h) && !child && !standalone) updates::check(h, false);
@@ -1196,8 +1053,14 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             PostQuitMessage(0);
             return 0;
         }
-    } catch (const std::exception& e) { MessageBoxA(h, e.what(), GAME_APP, MB_ICONERROR); }
+    } catch (const std::exception& e) { MessageBoxW(h, wide(e.what()).c_str(), app_name, MB_ICONERROR); }
     return DefWindowProcW(h, msg, wp, lp);
+}
+
+DWORD pid_of(const std::wstring& text) {
+    if (text.empty() || text.size() > 10 || text.find_first_not_of(L"0123456789") != std::wstring::npos)
+        throw std::runtime_error("Use --apply-update with the launcher's process numbers.");
+    return static_cast<DWORD>(std::stoul(text));
 }
 }
 
@@ -1214,26 +1077,28 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             std::fprintf(stderr, "RecompLauncher manages this installation and its updates.\n");
             return 2;
         }
+        // An update hands over: this family's form (--apply-update Portable|Standard <folder> <pid> <pid>) or the Saturn
+        // launchers' (--apply-update <their exe> <pid> <pid>). The launcher it replaces and its updater may hold files
+        // until they exit.
         if (args.size() == 5 && args[0] == L"--apply-update" && (args[1] == L"Portable" || args[1] == L"Standard") &&
             fs::path(args[2]).is_absolute()) {
-            // The portable launcher and the updater DLL may both be locked until these processes exit.
-            for (size_t i : {3, 4}) {
-                DWORD pid = std::stoul(args[i]);
-                HANDLE old = OpenProcess(SYNCHRONIZE, FALSE, pid);
-                if (!old && GetLastError() == ERROR_INVALID_PARAMETER) continue;
-                if (!old) throw std::runtime_error("Windows could not wait for the open launcher to exit.");
-                DWORD result = WaitForSingleObject(old, 30000);
-                CloseHandle(old);
-                if (result != WAIT_OBJECT_0) throw std::runtime_error("Close the running launcher and retry the update.");
-            }
-            bundle::open_launcher(bundle::install(args[1], args[2]));
+            install::wait_for({pid_of(args[3]), pid_of(args[4])});
+            bundle::open_launcher(args[1] == L"Portable" ? install::portable(args[2]) : install::standard(args[2]));
+            return 0;
+        }
+        if (args.size() == 4 && args[0] == L"--apply-update" && fs::path(args[1]).is_absolute() &&
+            fs::path(args[1]).extension() == L".exe") {
+            install::wait_for({pid_of(args[2]), pid_of(args[3])});
+            bundle::open_launcher(install::adopt(args[1]));
             return 0;
         }
         if (args.size() == 4 && args[0] == L"--check-release")
             return updates::worker(reinterpret_cast<HWND>(std::stoull(args[1])), args[2] == L"manual", std::stoul(args[3]));
         if (args.size() == 3 && args[0] == L"--install" && (args[1] == L"Portable" || args[1] == L"Standard") &&
             fs::path(args[2]).is_absolute())
-            return bundle::install(args[1], args[2]).empty() ? 1 : 0;
+            return (args[1] == L"Portable" ? install::portable(args[2]) : install::standard(args[2])).empty() ? 1 : 0;
+        const bool window_wanted = args.empty() || args[0] == L"--setup-disc";
+        if (!move_layout(window_wanted)) return 1;
         find_previous(root.parent_path(), previous);
         if (!previous_installations.empty() && previous_installations != root.parent_path())
             find_previous(previous_installations, previous);
@@ -1256,7 +1121,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (standalone && args.empty() && hand_over_to_installation()) return 0;
         std::wstring window_class = bundle::window_class();
         if (portable) {
-            auto folder = source.parent_path().wstring();
+            auto folder = layout.program_dir.wstring();
             CharLowerBuffW(folder.data(), static_cast<DWORD>(folder.size()));
             window_class += L".Portable." + std::to_wstring(std::hash<std::wstring>{}(folder));
         }
@@ -1273,7 +1138,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             return 0;
         }
         view::enable_dpi();
-        WNDCLASSEXW wc{sizeof(wc)};
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
         wc.lpfnWndProc = window_proc;
         wc.hInstance = instance;
         auto window_icon = [&](int width, int height) {
@@ -1309,7 +1175,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         return 0;
     } catch (const std::exception& e) {
         if (args.empty() || (!managed && (args[0] == L"--setup-disc" || args[0] == L"--apply-update" || args[0] == L"/S")))
-            MessageBoxA(nullptr, e.what(), GAME_APP, MB_ICONERROR);
+            MessageBoxW(nullptr, wide(e.what()).c_str(), app_name, MB_ICONERROR);
         else std::fprintf(stderr, "%s\n", e.what());
         return 1;
     }

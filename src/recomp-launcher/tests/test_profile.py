@@ -20,8 +20,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import recomp_profile  # noqa: E402
 
-TEMPLATES = ("windows/install_windows.ps1", "linux/launcher_linux.sh", "tests/windows_install.ps1")
-SOURCES = ("LauncherWin.cpp", "LauncherView.cpp", "WindowsBundle.cpp", "WindowsUpdates.cpp")
+SOURCES = ("LauncherWin.cpp", "LauncherView.cpp", "WindowsBundle.cpp", "WindowsInstall.cpp", "WindowsUpdates.cpp")
 
 
 def example():
@@ -141,45 +140,60 @@ class Profile(unittest.TestCase):
             "backdrop of 33 points": changed(lambda p: p["art"]["hero"]["backdrop"][0].update(points=[[n, n] for n in range(33)])),
             "opaque backdrop colour": changed(lambda p: p["art"]["hero"]["backdrop"][0].update(color="#292f2b")),
             "origin of two points": changed(lambda p: p["art"]["emblem"].update(origin=[[1, 1], [2, 2]])),
+            "no discs": changed(lambda p: p.update(discs=[])),
+            "disc without label": changed(lambda p: p.update(discs=[{"name": "game"}])),
+            "disc named twice": changed(lambda p: p.update(discs=[{"name": "game", "label": "A"}, {"name": "game", "label": "B"}])),
+            "first disc not required": changed(lambda p: p.update(discs=[{"name": "game", "label": "A", "required": False}])),
+            "disc number 10": changed(lambda p: p.update(discs=[{"name": "game", "label": "A", "number": 10}])),
+            "lower-case product": changed(lambda p: p.update(discs=[{"name": "game", "label": "A", "products": ["t-1234"]}])),
         }
         for what, profile in bad.items():
             with self.subTest(what), self.assertRaises(ValueError):
                 recomp_profile.check(profile)
 
-    def test_every_template_is_filled_from_the_profile(self):
-        profile = example()
-        for name in TEMPLATES:
-            with self.subTest(name):
-                template = (ROOT / name).read_bytes()
-                self.assertIn(b"@@", template)
-                text = recomp_profile.render(template, profile).decode("utf-8")
-                self.assertNotIn("@@", text)
-                self.assertTrue(any(profile[key] in text for key in ("app", "env", "short", "id")))
+    def test_discs(self):
+        """One disc unless the profile lists them; the templates may name only the profile's discs."""
+        self.assertEqual(recomp_profile.discs(example()),
+                         [{"name": "game", "label": "Example Quest (Europe)", "products": [], "number": 0, "required": True}])
+        four = example()
+        four["discs"] = [{"name": f"disc{n}", "label": f"Disc {n}", "number": n} for n in range(1, 5)]
+        recomp_profile.check(four)
+        self.assertEqual([d["required"] for d in recomp_profile.discs(four)], [True, False, False, False])
+        header = recomp_profile.commands_header(four).decode()
+        self.assertIn('Disc{"disc3", "Disc 3", "", 3, false},', header)
+        self.assertEqual(recomp_profile.template([{"if": "disc:disc2", "then": ["--disc", "{disc:disc2}"]}], four, "t"),
+                         ["\x01?disc:disc2", "--disc", "{disc:disc2}", "\x01."])
+        for items in (["{disc:disc5}"], [{"if": "!disc:disc5", "then": ["x"]}]):
+            with self.subTest(items), self.assertRaises(ValueError):
+                recomp_profile.template(items, four, "t")
 
-    def test_the_linux_launcher_offers_only_what_the_game_has(self):
-        template = (ROOT / "linux/launcher_linux.sh").read_bytes()
-        text = recomp_profile.render(template, example()).decode("utf-8")
-        self.assertIn('--free-camera) case "$value" in on|off) set_key free_camera "$value"', text)
-        self.assertIn("|--free-camera=*|--skip-intro=*", text)
-        self.assertIn("free camera, keys", text)
-        self.assertIn("448", text)
-        self.assertNotIn("ultrawide) set_key", text)
-        self.assertIn("setup <disc.cue|.bin|.iso>", text)
-        self.assertIn("setup /path/to/Example-Quest-Europe.cue", text)
-        self.assertIn('export PS2_WINDOW_TITLE="Example Quest"', text)
-        self.assertIn('export EXQ_TOOL_CACHE="$data/cache/tools"', text)
-        self.assertIn('[ "${EXQ_NO_AUDIO:-}" != 1 ] || export SDL_AUDIODRIVER=dummy', text)
-        self.assertIn('if [ -z "$image" ] && ready "$region"; then echo "progress 1 Already built"; return 0; fi', text)
-        wide = recomp_profile.render(template, with_display_option()).decode("utf-8")
-        self.assertIn("ultrawide) set_key widescreen ultrawide", wide)
-        self.assertNotIn("--free-camera", wide)
-        iso = recomp_profile.render(template, without_options()).decode("utf-8")
-        self.assertIn("setup <disc.iso>", iso)
-        self.assertIn("setup /path/to/Example-Quest-Europe.iso", iso)
-
-    def test_an_unknown_token_stops_the_build(self):
-        with self.assertRaises(ValueError):
-            recomp_profile.render(b"echo @@NOT_A_KEY@@\n", example())
+    def test_the_linux_header_carries_the_profile(self):
+        text = recomp_profile.linux_header(example()).decode("utf-8")
+        for line in ('#define GAME_APP "Example Quest Recomp"', '#define GAME_ID "example-quest-recomp"', '#define GAME_ENV "EXQ"',
+                     'inline constexpr const char* kicker = "EXAMPLE";', 'inline constexpr const char* name = "QUEST";',
+                     "inline constexpr bool recomp_small = true;", 'inline constexpr const char* system_upper = "PLAYSTATION 2";',
+                     'inline constexpr const char* choose = "Choose disc\\342\\200\\246";', 'inline constexpr const char* disc_patterns = "cue;bin;iso";',
+                     'inline constexpr const char* disc_choice = "the CUE + BIN or ISO image of your";',
+                     "inline constexpr int picture_lines = 448;", 'inline constexpr const char* disc_arg = "disc.cue|.bin|.iso";',
+                     'inline constexpr const char* iso_example = "Example-Quest-Europe.cue";',
+                     'inline constexpr const char* aspects = "4:3|16:9";',
+                     'inline constexpr const char* quick_menu = "frame rate, picture look, widescreen, free camera, keys";',
+                     "inline constexpr unsigned panel = 0xFF203040u;", "inline constexpr unsigned ring = 0x80506070u;",
+                     "    Shape{0xFF112233u, 3, {{32.0f, -8.0f}, {67.0f, 52.0f}, {-3.0f, 52.0f}}},",
+                     "    Stroke{0xC0445566u, 1.5f, {{-18.0f, 62.0f}, {82.0f, 62.0f}}},",
+                     "inline constexpr float emblem_origin[2] = {32.0f, 32.0f};", "inline constexpr float hero_angle = 75.0f;",
+                     "    Placement{665.0f, 217.0f, 4.2f, -4.0f},",
+                     "    Backdrop{0xF0292F2Bu, 4, {{345.0f, 282.0f}, {975.0f, 236.0f}, {975.0f, 342.0f}, {345.0f, 342.0f}}},"):
+            self.assertIn(line, text)
+        self.assertNotIn("COLORREF", text)
+        self.assertNotIn("wchar_t", text)
+        wide = recomp_profile.linux_header(with_display_option()).decode("utf-8")
+        self.assertIn('aspects = "4:3|16:9|ultrawide";', wide)
+        self.assertIn('quick_menu = "frame rate, picture look, widescreen, keys";', wide)
+        plain = recomp_profile.linux_header(without_options()).decode("utf-8")
+        for line in ('choose = "Choose ISO\\342\\200\\246";', 'disc_patterns = "iso";', 'disc_arg = "disc.iso";',
+                     'iso_example = "Example-Quest-Europe.iso";', "recomp_small = false;", "std::array<Backdrop, 0> hero_backdrop{{"):
+            self.assertIn(line, plain)
 
     def test_the_header_carries_the_profile(self):
         text = recomp_profile.header(example()).decode("utf-8")
@@ -214,7 +228,8 @@ class Sources(unittest.TestCase):
     def test_no_game_is_written_into_the_shared_sources(self):
         names = re.compile(r"Mega ?Man|MMX|Galerians|\bContra\b|Command Mission|S[LC][UEP][SMD][-_]\d{3}|mmx\d|\bga\b|\bcss\b",
                            re.IGNORECASE)
-        for path in sorted((ROOT / "windows").iterdir()) + sorted((ROOT / "linux").iterdir()) + sorted((ROOT / "tools").glob("*.py")):
+        shared = [ROOT / "windows", ROOT / "linux", ROOT / "core", ROOT / "consoles", ROOT / "tests" / "core", ROOT / "tests" / "windows"]
+        for path in [p for folder in shared for p in sorted(folder.iterdir()) if p.is_file()] + sorted((ROOT / "tools").glob("*.py")):
             with self.subTest(path.name):
                 found = names.findall(path.read_text(encoding="utf-8"))
                 self.assertEqual(found, [])
@@ -230,9 +245,12 @@ class Sources(unittest.TestCase):
         for shape in (example, with_display_option, without_options):
             with self.subTest(shape.__name__), tempfile.TemporaryDirectory() as work:
                 Path(work, "game.h").write_bytes(recomp_profile.header(shape()))
+                Path(work, "game_settings.h").write_bytes(recomp_profile.settings_header(recomp_profile.check(shape())))
+                Path(work, "game_commands.h").write_bytes(recomp_profile.commands_header(recomp_profile.check(shape())))
                 Path(work, "channel.h").write_text(channel, encoding="ascii")
                 for name in SOURCES:
-                    result = subprocess.run([cxx, "-std=c++20", "-fsyntax-only", "-municode", "-I", work,
+                    result = subprocess.run([cxx, "-std=c++20", "-fsyntax-only", "-municode", "-Wall", "-Wextra", "-I", work,
+                                             "-I", str(ROOT / "core"),
                                              "-I", str(ROOT / "windows"), "-I", str(Path(sparkle, "include")), '-DLAUNCHER_RUNTIME_ID=L"0000000000000000"',
                                              str(ROOT / "windows" / name)], capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, name + "\n" + result.stderr[-3000:])

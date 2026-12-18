@@ -1,14 +1,17 @@
 """A game's profile, release/game.json: everything the shared launcher says or draws that belongs to one game.
 
-The launcher's tools call use(<game repository>) first; the C++ launcher reads the profile as game.h (header()), and the
-Windows installer and the Linux launcher are templates whose @@NAME@@ tokens it fills (render()). README.md describes
+The launcher's tools call use(<game repository>) first; the Windows launcher reads the profile as game.h (header()), the
+Linux launcher as game_linux.h (linux_header()), and both read game_settings.h and game_commands.h. README.md describes
 each key.
 """
+import copy
 import json
 from pathlib import Path
 import re
 
 PROFILE = "release/game.json"
+# What every game of a console shares: its settings, the files its games keep for the player (consoles/<console>.json).
+CONSOLES = Path(__file__).resolve().parents[1] / "consoles"
 # The shared launcher inside a game's repository: a copy of one commit of desmou/recomp-launcher (scripts/update_launcher.py).
 VENDOR = "src/recomp-launcher"
 
@@ -43,6 +46,9 @@ TRANSLUCENT = ("hero_from", "hero_to", "hero_dots", "hero_grid", "hero_rows", "h
                "ring_red", "tick_major", "tick_minor", "callout_line", "callout_dot", "callout_low", "sidebar_from",
                "sidebar_to", "sidebar_corner", "sidebar_stripes")
 PAGES = {"Display": 1, "Controls": 2}
+CONSOLE_NAMES = ("ps2",)
+# The pages settings can be on, numbered as core::Page and launcher_view::Page number them.
+PAGE_NUMBERS = {"display": 1, "picture": 2, "game": 3, "controls": 4}
 
 
 def use(root):
@@ -95,11 +101,13 @@ def check(profile):
     if not isinstance(profile, dict):
         raise ValueError(f"{PROFILE} must hold one object")
     known = set(TEXT) | {"scripts", "linux_scripts", "picture", "display_hint", "options", "art", "disc_formats",
-                         "build_time", "documents"}
+                         "build_time", "documents", "console", "discs"}
     if set(profile) - known:
         raise ValueError(f"{PROFILE}: unknown keys {sorted(set(profile) - known)}")
     for key in TEXT:
         _text(profile.get(key), key, PATTERNS[key])
+    if profile.get("console", "ps2") not in CONSOLE_NAMES:
+        raise ValueError(f"{PROFILE}: console is one of {sorted(CONSOLE_NAMES)}")
     for key in ("scripts", "linux_scripts"):
         names = profile.get(key)
         if (not isinstance(names, list) or not names
@@ -121,6 +129,7 @@ def check(profile):
     _text(profile.get("display_hint"), "display_hint")
     if profile.get("disc_formats") not in (["iso"], ["cue", "bin", "iso"]):
         raise ValueError(f"{PROFILE}: disc_formats is [\"iso\"], or [\"cue\", \"bin\", \"iso\"] when setup reads a CUE and its BIN")
+    discs(profile)
     _text(profile.get("build_time"), "build_time", r"[a-z][a-z ]*[a-z]")
     documents = profile.get("documents", [])
     if (not isinstance(documents, list) or len(set(documents)) != len(documents)
@@ -220,56 +229,49 @@ def windows_exe(profile):
     return profile["files"] + "-Windows-x64.exe"
 
 
+def discs(profile):
+    """The discs the game takes, in order: the profile's "discs", or the one disc every PlayStation 2 game has. Each has a
+    name (the templates' {disc:name}), a label, the products it may be (none: the chosen disc's), a Saturn header's disc
+    number (0: any) and whether setup needs it. The first is the disc the player chooses."""
+    given = profile.get("discs")
+    if given is None:
+        return [{"name": "game", "label": profile["disc"], "products": [], "number": 0, "required": True}]
+    if not isinstance(given, list) or not 1 <= len(given) <= 8:
+        raise ValueError(f"{PROFILE}: discs lists one to eight discs")
+    out, names = [], set()
+    for n, disc in enumerate(given):
+        if not isinstance(disc, dict) or not {"name", "label"} <= set(disc) <= {"name", "label", "products", "number", "required"}:
+            raise ValueError(f"{PROFILE}: discs[{n}] has a name and a label, and may have products, number and required")
+        _text(disc["name"], f"discs[{n}].name", r"[a-z][a-z0-9_]*")
+        _text(disc["label"], f"discs[{n}].label")
+        if disc["name"] in names:
+            raise ValueError(f"{PROFILE}: discs[{n}].name is used twice")
+        names.add(disc["name"])
+        products = disc.get("products", [])
+        if not isinstance(products, list) or any(not isinstance(x, str) or not re.fullmatch(r"[A-Z0-9][A-Z0-9-]{2,15}", x) for x in products):
+            raise ValueError(f"{PROFILE}: discs[{n}].products lists products such as T-9999G or TEST-12345")
+        number = disc.get("number", 0)
+        if not isinstance(number, int) or isinstance(number, bool) or not 0 <= number <= 9:
+            raise ValueError(f"{PROFILE}: discs[{n}].number is 0 (any) to 9")
+        required = disc.get("required", n == 0)
+        if not isinstance(required, bool) or (n == 0 and not required):
+            raise ValueError(f"{PROFILE}: discs[{n}].required is true or false, and the first disc is required")
+        out.append({"name": disc["name"], "label": disc["label"], "products": products, "number": number, "required": required})
+    return out
+
+
 def cue(profile):
     """Whether setup also reads a CUE sheet with its BIN."""
     return "cue" in profile["disc_formats"]
-
-
-def iso_example(profile):
-    """The disc image the Linux launcher's help names as an example."""
-    return re.sub(r"[^A-Za-z0-9]+", "-", profile["disc"]).strip("-") + (".cue" if cue(profile) else ".iso")
 
 
 def option_flag(option):
     return "--" + option["name"].replace("_", "-")
 
 
-def tokens(profile):
-    """The @@NAME@@ values of the templates."""
-    options = profile["options"]
-    # the quick menu's settings after "resolution," which ends a line of the Linux launcher's help
-    menu = ["frame rate", "picture look", "widescreen"] + [o["menu"] for o in options if "menu" in o] + ["keys"]
-    cases = "".join(f'\n    {option_flag(o)}) case "$value" in on|off) set_key {o["name"]} "$value" ;; *) return 1 ;; esac ;;'
-                    for o in options)
-    values = {key.upper(): profile[key] for key in TEXT}
-    values.update({
-        "WINDOWS_EXE": windows_exe(profile),
-        "ISO_EXAMPLE": iso_example(profile),
-        "DISC_ARG": "disc.cue|.bin|.iso" if cue(profile) else "disc.iso",
-        "LINES": str(profile["picture"]["lines"]),
-        "ASPECTS": "4:3|16:9|ultrawide" if profile["picture"]["ultrawide"] else "4:3|16:9",
-        "ULTRAWIDE_CASE": " ultrawide) set_key widescreen ultrawide ;;" if profile["picture"]["ultrawide"] else "",
-        "QUICK_MENU": ", ".join(menu),
-        "OPTION_CASES": cases,
-        "OPTION_PATTERNS": "".join(f"|{option_flag(o)}=*" for o in options),
-    })
-    return values
-
-
-def render(template, profile=None):
-    """A template (bytes) with its @@NAME@@ tokens filled; an unknown or unfilled token stops the build."""
-    values = tokens(profile or game())
-    text = template.decode("utf-8")
-
-    def fill(match):
-        if match[1] not in values:
-            raise ValueError(f"Unknown template token @@{match[1]}@@")
-        return values[match[1]]
-
-    text = re.sub(r"@@([A-Z_]+)@@", fill, text)
-    if "@@" in text:
-        raise ValueError("A template token was left unfilled")
-    return text.encode("utf-8")
+def iso_example(profile):
+    """The disc image the Linux launcher's help names as an example."""
+    return re.sub(r"[^A-Za-z0-9]+", "-", profile["disc"]).strip("-") + (".cue" if cue(profile) else ".iso")
 
 
 def _wide(text):
@@ -379,4 +381,236 @@ def header(profile=None):
         points = ", ".join("{" + _float(x) + ", " + _float(y) + "}" for x, y in s["points"])
         lines.append(f"    Backdrop{{{_argb(s['color'])}, {len(s['points'])}, {{{points}}}}},")
     lines += ["}};", "}  // namespace game", ""]
+    return "\n".join(lines).encode("utf-8")
+
+
+def linux_header(profile=None):
+    """game_linux.h: what the Linux launcher draws and says, from the profile, with nothing of Windows in it (texts in
+    UTF-8, every colour as ARGB). game.h stays the Windows launcher's."""
+    p = profile or game()
+    art = p["art"]
+    # the quick menu's settings after "resolution,"
+    menu = ["frame rate", "picture look", "widescreen"] + [o["menu"] for o in p["options"] if "menu" in o] + ["keys"]
+    lines = ["// Written by the packager from release/game.json (recomp_profile.linux_header): change the profile, not this file.",
+             "#pragma once", "#include <array>", ""]
+    for key in TEXT:
+        lines.append(f"#define GAME_{key.upper()} {_c(p[key])}")
+    lines += ["", "namespace game::art {",
+              f"inline constexpr const char* kicker = {_c(art['title'][0])};",
+              f"inline constexpr const char* name = {_c(art['title'][1])};",
+              f"inline constexpr bool recomp_small = {'true' if art['recomp'] == 'small' else 'false'};",
+              f"inline constexpr const char* system_upper = {_c(p['system'].upper())};",
+              f"inline constexpr const char* display_hint = {_c(p['display_hint'])};",
+              f"inline constexpr const char* build_time = {_c(p['build_time'])};",
+              f"inline constexpr bool cue = {'true' if cue(p) else 'false'};",
+              f"inline constexpr const char* choose = {_c('Choose disc…' if cue(p) else 'Choose ISO…')};",
+              f"inline constexpr const char* disc_kind = {_c('Your CUE + BIN or ISO' if cue(p) else 'ISO image of your own disc')};",
+              f"inline constexpr const char* disc_patterns = {_c('cue;bin;iso' if cue(p) else 'iso')};",
+              f"inline constexpr const char* disc_choice = {_c('the CUE + BIN or ISO image of your' if cue(p) else 'the image of your')};",
+              f"inline constexpr int picture_lines = {p['picture']['lines']};",
+              "// (the help's words: the disc a setup takes, an example, the aspect choices, the quick menu's settings)",
+              f"inline constexpr const char* disc_arg = {_c('disc.cue|.bin|.iso' if cue(p) else 'disc.iso')};",
+              f"inline constexpr const char* iso_example = {_c(iso_example(p))};",
+              f"inline constexpr const char* aspects = {_c('4:3|16:9|ultrawide' if p['picture']['ultrawide'] else '4:3|16:9')};",
+              f"inline constexpr const char* quick_menu = {_c(', '.join(menu))};",
+              "", "namespace theme {"]
+    colors = art["colors"]
+    for key in OPAQUE + TRANSLUCENT:
+        lines.append(f"inline constexpr unsigned {key} = {_argb(colors[key])};")
+    lines += ["}  // namespace theme", "",
+              "struct Shape { unsigned color; int count; float points[8][2]; };",
+              "struct Stroke { unsigned color; float width; float points[2][2]; };"]
+    origin = art["emblem"].get("origin", [0, 0])
+    lines.append(f"inline constexpr float emblem_origin[2] = {{{_float(origin[0])}, {_float(origin[1])}}};")
+    shapes = art["emblem"]["shapes"]
+    lines.append(f"inline constexpr std::array<Shape, {len(shapes)}> emblem_shapes{{{{")
+    for item in shapes:
+        points = ", ".join("{" + _float(x) + ", " + _float(y) + "}" for x, y in item["points"])
+        lines.append(f"    Shape{{{_argb(item['color'])}, {len(item['points'])}, {{{points}}}}},")
+    lines.append("}};")
+    strokes = art["emblem"]["lines"]
+    lines.append(f"inline constexpr std::array<Stroke, {len(strokes)}> emblem_lines{{{{")
+    for item in strokes:
+        points = ", ".join("{" + _float(x) + ", " + _float(y) + "}" for x, y in item["points"])
+        lines.append(f"    Stroke{{{_argb(item['color'])}, {_float(item['width'])}, {{{points}}}}},")
+    lines.append("}};")
+    hero = art["hero"]
+    lines += [f"inline constexpr float hero_angle = {_float(hero['angle'])};",
+              "struct Placement { float x, y, size, angle; };",
+              f"inline constexpr std::array<Placement, {len(hero['emblems'])}> hero_emblems{{{{"]
+    for x, y, size, angle in hero["emblems"]:
+        lines.append(f"    Placement{{{_float(x)}, {_float(y)}, {_float(size)}, {_float(angle)}}},")
+    lines += ["}};", "struct Backdrop { unsigned color; int count; float points[32][2]; };",
+              f"inline constexpr std::array<Backdrop, {len(hero['backdrop'])}> hero_backdrop{{{{"]
+    for item in hero["backdrop"]:
+        points = ", ".join("{" + _float(x) + ", " + _float(y) + "}" for x, y in item["points"])
+        lines.append(f"    Backdrop{{{_argb(item['color'])}, {len(item['points'])}, {{{points}}}}},")
+    lines += ["}};", "}  // namespace game::art", ""]
+    return "\n".join(lines).encode("utf-8")
+
+
+def console(profile=None):
+    """consoles/<console>.json for the profile's console."""
+    p = profile or game()
+    return json.loads((CONSOLES / (p.get("console", "ps2") + ".json")).read_text(encoding="utf-8"))
+
+
+def _resolve(text, profile):
+    """A label that names a value of the profile (@picture.sizes.2) is that value."""
+    if not text.startswith("@"):
+        return text
+    value = profile
+    for part in text[1:].split("."):
+        value = value[int(part)] if isinstance(value, list) else value[part]
+    return value
+
+
+def settings(profile=None):
+    """Every setting the launcher offers for the game: the console's, then the game's own (its options), each with its
+    choices as the game has them (a choice "when" a profile value is false is left out)."""
+    p = profile or game()
+    c = console(p)
+    out = []
+    for s in c["settings"]:
+        s = copy.deepcopy(s)
+        s["choices"] = [dict(ch, label=_resolve(ch["label"], p)) for ch in s["choices"]
+                        if "when" not in ch or _resolve("@" + ch["when"], p)]
+        for ch in s["choices"]:
+            ch.pop("when", None)
+        out.append(s)
+    own = c["game_settings"]
+    for o in p["options"]:
+        page = o["page"].lower()
+        slot = 1 + max([s["slot"] for s in out if s["page"] == page], default=-1)
+        out.append({"name": o["name"], "label": o["label"], "page": page, "slot": slot, "store": own["store"],
+                    "key": o["name"], "default": o["default"],
+                    "choices": [{"label": label, "value": value, "reads": own["reads"][value]} for value, label in o["choices"]]})
+    for s in out:
+        if not any(ch["value"] == s["default"] for ch in s["choices"]):
+            raise ValueError(f"setting {s['name']}: its default {s['default']!r} is not one of its choices")
+    return out
+
+
+def _c(text):
+    """A C++ string literal of UTF-8 text, other characters as octal escapes."""
+    out = []
+    for byte in text.encode("utf-8"):
+        ch = chr(byte)
+        if ch in '"\\':
+            out.append("\\" + ch)
+        elif 32 <= byte < 127:
+            out.append(ch)
+        else:
+            out.append(f"\\{byte:03o}")
+    return '"' + "".join(out) + '"'
+
+
+def settings_header(profile=None):
+    """game_settings.h: the settings table (core/settings.h) for the game."""
+    p = profile or game()
+    table = settings(p)
+    lines = ["// Written by the packager from release/game.json and consoles/<console>.json (recomp_profile.settings_header).",
+             "#pragma once", '#include "settings.h"', "", "namespace game {"]
+    for n, s in enumerate(table):
+        rows = []
+        for ch in s["choices"]:
+            rows.append("    core::Choice{" + ", ".join(_c(ch.get(k, "")) for k in ("label", "value", "reads", "args", "feature", "play")) + "},")
+        lines += [f"inline constexpr core::Choice choices_{n}[] = {{", *rows, "};"]
+    lines.append("inline constexpr core::Setting settings[] = {")
+    for n, s in enumerate(table):
+        other = s.get("other")
+        other_text = ("core::Other{" + ", ".join([str(other.get("least", 0)), str(other["most"]), str(other.get("cap", 0)),
+                                                str(other.get("digits", 0)), _c(other.get("suffix", "")), _c(other["label"])]) + "}"
+                      if other else "core::Other{}")
+        automatic = {"scale": "Scale", "rate": "Rate"}.get(s.get("automatic"), "None")
+        standard = [ch["value"] for ch in s["choices"]].index(s["default"])
+        lines.append("    core::Setting{" + ", ".join([
+            _c(s["name"]), _c(s["label"]), f"core::Page({PAGE_NUMBERS[s['page']]})", str(s["slot"]),
+            "core::Store::Keys" if s["store"] == "keys" else "core::Store::Launcher", _c(s["key"]), f"choices_{n}",
+            str(standard), other_text, f"core::Automatic::{automatic}", "true" if s.get("linux", True) else "false",
+            "true" if s.get("play_kept", True) else "false"]) + "},")
+    lines += ["};", "}  // namespace game", ""]
+    return "\n".join(lines).encode("utf-8")
+
+
+# The values a command template takes when the launcher runs; every other {name} is the profile's, put in here.
+RUNTIME = {"source", "root", "region", "user", "local", "tools", "installations", "input", "system32", "bash", "settings",
+           "extra"}
+
+
+def _template_text(text, profile, where):
+    def fill(match):
+        name = match[1]
+        if name in RUNTIME:
+            return match[0]
+        if name.startswith("disc:"):
+            if name[5:] not in {d["name"] for d in discs(profile)}:
+                raise ValueError(f"{where}: {{{name}}} names no disc of the profile")
+            return match[0]
+        if name in profile and isinstance(profile[name], str):
+            return profile[name]
+        raise ValueError(f"{where}: {{{name}}} is neither the profile's nor one the launcher fills in")
+    return re.sub(r"\{([a-z0-9_:]+)\}", fill, text)
+
+
+def template(items, profile, where):
+    """A template's items, flat, as core/command.h reads them, with the profile's values put in."""
+    out = []
+    for item in items:
+        if isinstance(item, str):
+            out.append(_template_text(item, profile, where))
+        elif isinstance(item, dict) and set(item) <= {"if", "then", "else"} and "if" in item and "then" in item:
+            flag = item["if"].lstrip("!")
+            if flag.startswith("disc:") and flag[5:] not in {d["name"] for d in discs(profile)}:
+                raise ValueError(f"{where}: the condition {item['if']} names no disc of the profile")
+            out.append("\x01?" + item["if"])
+            out += template(item["then"], profile, where)
+            if "else" in item:
+                out.append("\x01:")
+                out += template(item["else"], profile, where)
+            out.append("\x01.")
+        else:
+            raise ValueError(f"{where}: an item is text or {{\"if\", \"then\", \"else\"}}")
+    return out
+
+
+def commands_header(profile=None):
+    """game_commands.h: the console's command templates, environment and ready rule, for the game."""
+    p = profile or game()
+    c = console(p)
+    lines = ["// Written by the packager from consoles/<console>.json (recomp_profile.commands_header).",
+             "#pragma once", "#include <string_view>", "", "namespace game::commands {",
+             "struct Variable { std::string_view name, value, flag; bool file, keep; };",
+             "struct Disc { std::string_view name, label, products; int number; bool required; };  // products: '|' between"]
+
+    def items(name, values):
+        lines.append(f"inline constexpr std::string_view {name}[] = {{" + ", ".join(_c(v) for v in values) + "};")
+
+    for system in ("windows", "linux"):
+        for key in ("setup", "play", "verify"):
+            items(f"{key}_{system}", template(c[key][system], p, f"{key}.{system}"))
+        variables = [v for v in c["environment"] if v.get("os", system) == system]
+        lines.append(f"inline constexpr Variable environment_{system}[] = {{")
+        for v in variables:
+            lines.append("    Variable{" + ", ".join([_c(_template_text(v["name"], p, "environment")),
+                                                    _c(_template_text(v["value"], p, "environment")), _c(v.get("if", "")),
+                                                    "true" if v.get("file") else "false", "true" if v.get("keep") else "false"]) + "},")
+        lines.append("};")
+        items(f"ready_files_{system}", [_template_text(f, p, "ready") for f in c["ready"][system]])
+    lines.append("inline constexpr Disc discs[] = {")
+    for d in discs(p):
+        lines.append("    Disc{" + ", ".join([_c(d["name"]), _c(d["label"]), _c("|".join(d["products"])), str(d["number"]),
+                                             "true" if d["required"] else "false"]) + "},")
+    lines.append("};")
+    lines += [f"inline constexpr std::string_view play_folder = {_c(_template_text(c['play']['folder'], p, 'play.folder'))};",
+              f"inline constexpr std::string_view verify_folder = {_c(_template_text(c['verify']['folder'], p, 'verify.folder'))};",
+              f"inline constexpr std::string_view region = {_c(_template_text(c['region'], p, 'region'))};",
+              f"inline constexpr std::string_view ready_line = {_c(_template_text(c['ready']['line'], p, 'ready'))};",
+              f"inline constexpr bool ready_prefix = {'true' if c['ready']['prefix'] else 'false'};",
+              f"inline constexpr std::string_view keys_file = {_c(c['keys_file'])};",
+              f"inline constexpr std::string_view keys_template = {_c(c['keys_template'])};",
+              "// The player's files below {user}, which an earlier layout's are moved by; the folders the game expects there.",
+              "inline constexpr std::string_view player_files[] = {" + ", ".join(_c(n) for n in c["player_files"]) + "};",
+              "inline constexpr std::string_view folders_made[] = {" + ", ".join(_c(n) for n in c["folders_made"]) + "};",
+              "}  // namespace game::commands", ""]
     return "\n".join(lines).encode("utf-8")

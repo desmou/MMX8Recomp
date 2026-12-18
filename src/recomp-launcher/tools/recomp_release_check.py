@@ -40,12 +40,8 @@ PACKAGE = re.compile(rf"^{PROJECT}-v(?P<version>[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-
 # so the update feed and older launchers find it.
 STANDALONE = package.WINDOWS_EXE
 SUMS, FEED = "SHA256SUMS", "appcast.xml"
-# What the Linux launcher and its worker run after the archive is unpacked, below its one top folder.
-LINUX_EXECUTABLES = (package.LINUX_LAUNCHER, *("Source/" + name for name in package.LINUX_SCRIPTS + package.SCRIPTS
-                                               if name.endswith(".sh")),
-                     "Source/ps2-native-recomp/scripts/setup.sh", "Source/ps2-native-recomp/scripts/port.sh",
-                     "Source/ps2-native-recomp/scripts/fetch_wgpu.sh", "Source/ps2-native-recomp/scripts/cxx.sh")
-LINUX_FILES = ("icon.png", *("Source/" + name for name in ("scripts/check_disc.py", "scripts/keys.ini") if name in package.SCRIPTS))
+# The Linux archive: the program (which carries the build's source and the setup worker) and the player's documents.
+LINUX_FILES = ("README.md", "LICENSE", "Notices/linux-launcher.txt")
 WINDOWS_PROGRAM = (".exe", ".cmd", ".bat")
 
 
@@ -176,8 +172,12 @@ def check_package(folder, name, platform, problems):
             except ValueError as exc:
                 problems.append(f"{name}: {spec['program']}: {exc}")
     else:
-        for path in LINUX_EXECUTABLES:
-            need(path, executable=True)
+        binary = need(spec["program"], executable=True)
+        if binary is not None:
+            try:
+                package.check_linux_launcher(binary)
+            except ValueError as exc:
+                problems.append(f"{name}: {spec['program']}: {exc}")
         for path in LINUX_FILES:
             need(path)
     if manifest is not None:

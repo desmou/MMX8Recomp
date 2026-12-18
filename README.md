@@ -34,13 +34,16 @@ The Home button changes to **Play** when the game is ready. After playing and sa
 
 ```text
 Mega Man X8 Recomp.exe
+portable.txt               Marks the folder as Portable
 Data/
   Installations/           Built game
   Tools/                   Compiler and build tools
+  Source/                  The launcher's own files, unpacked from it
   Memory Cards/mmx8.ps2    Memory card
   keys.ini                 Keys and graphics settings
+  launcher.ini             The launcher's window setting
   states/                  Quick saves
-  logs/                    The game's logs
+  logs/                    The launcher's and the game's logs
 ```
 
 ### 3. Play
@@ -59,7 +62,7 @@ Press **Play**. The installed game can run offline. Save to the memory card from
 
 ### Linux
 
-The Linux version is experimental: it has no window of its own yet, and is set up and started from a terminal or the applications menu. It needs an x64 PC with a Vulkan graphics driver, about 2 GB free beyond your disc image, and these packages:
+The Linux version is experimental. Its launcher is one program with the same pages and settings as the Windows launcher, which also answers commands in a terminal. It needs an x64 PC with glibc 2.35 or newer, an X11 desktop (or Wayland with XWayland), a Vulkan graphics driver, about 2 GB free beyond your disc image, and these packages for building the game:
 
 | Distribution | Install command |
 | --- | --- |
@@ -67,37 +70,39 @@ The Linux version is experimental: it has no window of its own yet, and is set u
 | Fedora | `sudo dnf install clang cmake ninja-build python3 SDL2-devel pkgconf curl unzip vulkan-loader mesa-vulkan-drivers` |
 | Arch | `sudo pacman -S --needed clang cmake ninja python sdl2 pkgconf curl unzip vulkan-icd-loader` |
 
-The compiler must be clang 17 or newer; Ubuntu 22.04 and Debian 12 need clang-18 and libc++-18-dev from apt.llvm.org. Then unpack **Mega-Man-X8-Recomp-vX.Y.Z-Linux-x64.tar.gz** and run, in the unpacked folder:
+The compiler must be clang 17 or newer; Ubuntu 22.04 and Debian 12 need clang-18 and libc++-18-dev from apt.llvm.org. Then unpack **Mega-Man-X8-Recomp-vX.Y.Z-Linux-x64.tar.gz** and open **mega-man-x8-recomp** in the unpacked folder. Choose your disc image, then **Install** (the launcher goes to `~/.local/bin` and the applications menu, the game and saves to `~/.local/share/mega-man-x8-recomp`) or **Keep it here** (a `Data` folder beside the launcher). In a terminal the same is:
 
 ```sh
-./mega-man-x8-recomp setup ~/Games/Mega-Man-X8-USA.iso
-./mega-man-x8-recomp
+./mega-man-x8-recomp setup ~/Games/Mega-Man-X8-USA.iso      # add --portable to keep it here
+./mega-man-x8-recomp play
 ```
 
-Setup checks the disc as on Windows, lists any missing package with the command that installs it, builds the game (the only download is the pinned wgpu-native graphics library, about 20 MB) and adds **Mega Man X8 Recomp** to the applications menu. `--portable` keeps the game and saves in a `Data` folder beside the launcher instead of `~/.local/share/mega-man-x8-recomp`. `./mega-man-x8-recomp help` lists the other commands: `rebuild`, `verify`, `check`, `keys`, `folders` and `shortcut`. A source checkout runs the same launcher as `release/launcher_linux.sh`.
+Setup checks the disc as on Windows, lists any missing package with the command that installs it and builds the game (the only download is the pinned wgpu-native graphics library, about 20 MB). `./mega-man-x8-recomp help` lists the other commands: `rebuild`, `verify`, `check`, `keys`, `folders` and `shortcut`.
 
-Settings are changed in the quick menu (**F1**) or in `keys.ini`; the first start picks the resolution that fills the screen. `--fullscreen` opens the game fullscreen, and the Windows launcher's setting arguments, such as `--scale=4`, `--fps=120` or `--aspect=16:9`, are kept in `keys.ini`. To update, unpack the new archive and start it: it builds the game again from the disc image the earlier installation kept, and keeps your saves. HDR is not available on Linux.
+Settings are changed in the launcher's pages, in the quick menu (**F1**) or in `keys.ini`; the first start picks the resolution that fills the screen. `--fullscreen` opens the game fullscreen, and the Windows launcher's setting arguments, such as `--scale=4`, `--fps=120` or `--aspect=16:9`, are kept in `keys.ini`. To update, unpack the new archive and open its launcher: it asks before it replaces the installed one, rebuilds the game from the disc image the earlier installation kept if the new version changes the game itself, and keeps your saves. HDR is not available on Linux.
 
 The archive also carries `recomplauncher.json`, so RecompLauncher on Linux can set the game up and start it with the same disc check, using its own data folder. RecompLauncher's catalog lists the game for Windows only for now, and the Linux archive has not been tried in RecompLauncher itself.
 
-The Linux version was tested on Ubuntu 24.04 under WSL2: setup from the disc, the opening, the menus and the first stage. WSL2 offers the game only CPU rendering (llvmpipe), which is too slow to play, so a native Linux PC with a Vulkan graphics driver is needed to play; speed, controllers and other distributions have not been checked there yet.
+The Linux program has not yet been tried with Mega Man X8. Its predecessor, a launcher script, was tested on Ubuntu 24.04 under WSL2: setup from the disc, the opening, the menus and the first stage. WSL2 offers the game only CPU rendering (llvmpipe), which is too slow to play, so a native Linux PC with a Vulkan graphics driver is needed to play; speed, controllers and other distributions have not been checked there yet.
 
 ### Updating
 
-From version 0.3.0 the standalone launcher updates itself. It checks once a day, or when you click **Build & updates → Check for Updates…**, shows the release notes, and downloads and installs the new launcher after verifying it against the project's update key. The new version then rebuilds the game from the disc image your installation kept. Your memory card, quick saves and settings stay. Clear **Check for launcher updates automatically** to turn the daily check off.
+From version 0.3.0 the standalone launcher updates itself. It checks once a day, or when you click **Build & updates → Check for Updates…**, shows the release notes, and downloads and installs the new launcher after verifying it against the project's update key. If the new version changes the game itself, it rebuilds the game from the disc image your installation kept. Your memory card, quick saves and settings stay. Clear **Check for launcher updates automatically** to turn the daily check off.
 
 From 0.2.0 or older, update by hand once: download the new EXE, close the game and the old launcher, open the new EXE, click **Use existing installation…** and select the folder containing the installed launcher. Under RecompLauncher, that launcher brings the updates.
 
+The first start after an update from 0.5.1 or earlier tidies a Standard installation in the default folder: the built game and its tools move from `%LOCALAPPDATA%\Programs\Mega Man X8 Recomp\Data` to `%LOCALAPPDATA%\Mega Man X8 Recomp`, and a link is left in their place for the earlier launcher. Your saves do not move. The launcher says once where things went, and `logs\moved.log` lists each step.
+
 ## Saves and removal
 
-| Mode | Player data folder |
-| --- | --- |
-| Standard | `%APPDATA%\Mega Man X8 Recomp\` |
-| Portable | `Data\` inside the chosen installation folder |
-| RecompLauncher | `recompdata\` in the library folder |
-| Linux | `~/.local/share/mega-man-x8-recomp/`, or `Data/` beside a portable launcher |
+| Mode | Player data folder | Built game, tools and logs |
+| --- | --- | --- |
+| Standard | `%APPDATA%\Mega Man X8 Recomp\` | `%LOCALAPPDATA%\Mega Man X8 Recomp\` (or `Data\` in a folder you chose) |
+| Portable | `Data\` inside the chosen installation folder | the same |
+| RecompLauncher | `recompdata\` in the library folder | the same |
+| Linux | `~/.local/share/mega-man-x8-recomp/`, or `Data/` beside a portable launcher | the same |
 
-With the game and launcher closed, back up `Memory Cards\mmx8.ps2`, `keys.ini` and `states`. To move a Portable installation, move the whole folder and reopen **Mega Man X8 Recomp.exe**. To uninstall it, back up `Data` outside that folder first, then delete the folder. For Standard, remove the dedicated install folder and its Start menu shortcut. Your account retains the player data.
+With the game and launcher closed, back up `Memory Cards\mmx8.ps2`, `keys.ini` and `states`. To move a Portable installation, move the whole folder and reopen **Mega Man X8 Recomp.exe**. To uninstall it, back up `Data` outside that folder first, then delete the folder. For Standard, delete the installation folder (`%LOCALAPPDATA%\Programs\Mega Man X8 Recomp` unless you chose another), `%LOCALAPPDATA%\Mega Man X8 Recomp` and the Start menu shortcut. Your account retains the player data.
 
 ## Graphics
 
@@ -169,7 +174,7 @@ From a tagged source archive or a clean checkout, run the following in the folde
 python release/package.py --fetch-windows-tools
 ```
 
-The packager verifies the pinned compiler download and writes the launcher, the RecompLauncher ZIP, the Linux archive and `SHA256SUMS` under `dist/`. The launcher itself, its installer, the Linux launcher and the release tools are the shared launcher in `src/recomp-launcher` (the version `src/recomp-launcher.txt` names), with this game's names and artwork from `release/game.json`. The launcher embeds the translator's source from `src/` and the build scripts only. `python3 release/package.py --linux-only` writes just the Linux archive, on any system, with no compiler. `python release/check_release.py dist/<release folder>` checks a release before it is uploaded: one package per system, each a valid archive holding the program and `recomplauncher.json` that launchers start, the checksums, the update feed and the catalog file patterns in `release/launcher-catalogs.json` (`--live` also reports what the live catalogs would pick).
+The packager verifies the pinned compiler download and writes the launcher, the RecompLauncher ZIP, the Linux archive and `SHA256SUMS` under `dist/`. The launcher itself, its installer, the Linux launcher and the release tools are the shared launcher in `src/recomp-launcher` (the version `src/recomp-launcher.txt` names), with this game's names and artwork from `release/game.json`. The launcher embeds the translator's source from `src/` and the build scripts only. `python3 release/package.py --linux-only` writes just the Linux archive. Its launcher is compiled against a pinned Linux build-tool pack the packager downloads: on Linux with that pack's own clang, on Windows with LLVM-MinGW's (`--fetch-windows-tools`) or another clang++ given with `--linux-cxx`. `python release/check_release.py dist/<release folder>` checks a release before it is uploaded: one package per system, each a valid archive holding the program and `recomplauncher.json` that launchers start, the checksums, the update feed and the catalog file patterns in `release/launcher-catalogs.json` (`--live` also reports what the live catalogs would pick).
 
 The packager also fetches the pinned WinSparkle 0.9.4 SDK and checks its SHA-256. A launcher built this way reads the project's update feed and accepts only releases signed with the project's key (`release/update-public-key.txt`); pass `--public-key ""` to build one that opens the Releases page instead. `python release/update_tools.py sign dist/<release folder>` signs a release with the maintainer's private key and writes the `appcast.xml` that is uploaded with it. The private key never leaves the maintainer's PC.
 
