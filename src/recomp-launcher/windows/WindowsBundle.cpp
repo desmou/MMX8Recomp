@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include "WindowsBundle.h"
 #include "channel.h"
+#include "game.h"
 #include <objbase.h>
 #include <fstream>
 #include <stdexcept>
@@ -28,6 +29,24 @@ std::wstring quote(const std::wstring& value) {
     return out + L'"';
 }
 
+fs::path test_account() {
+    DWORD size = GetEnvironmentVariableW(GAME_ENV_W L"_TEST_ACCOUNT", nullptr, 0);
+    if (!size) return {};
+    std::wstring value(size, L'\0');
+    value.resize(GetEnvironmentVariableW(GAME_ENV_W L"_TEST_ACCOUNT", value.data(), size));
+    fs::path folder = value;
+    if (!folder.is_absolute()) throw std::runtime_error(GAME_ENV "_TEST_ACCOUNT must name an absolute folder.");
+    return folder;
+}
+
+std::wstring registry_key() {
+    return test_account().empty() ? L"Software\\" GAME_APP_W : L"Software\\" GAME_APP_W L" (test)";
+}
+
+std::wstring window_class() {
+    return test_account().empty() ? GAME_NAMES_W L"Launcher" : GAME_NAMES_W L"Launcher.Test";
+}
+
 namespace {
 struct Staging {
     fs::path path;
@@ -37,7 +56,7 @@ struct Staging {
         DWORD count = GetTempPathW(32768, temp);
         if (!count || count >= 32768 || FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid, id, 40))
             throw std::runtime_error("Windows could not locate a temporary folder for setup.");
-        path = fs::path(temp) / (std::wstring(L"MegaManX8-") + id);
+        path = fs::path(temp) / (std::wstring(GAME_NAMES_W L"-") + id);
         if (!fs::create_directory(path)) throw std::runtime_error("Windows could not create the temporary setup folder.");
     }
     ~Staging() { std::error_code ec; fs::remove_all(path, ec); }
@@ -76,8 +95,8 @@ fs::path install(const std::wstring& mode, const fs::path& folder) {
     UINT n = GetSystemDirectoryW(system, MAX_PATH);
     if (!n || n >= MAX_PATH) throw std::runtime_error("Windows could not locate its setup worker.");
     std::vector<std::wstring> args{L"-NoLogo", L"-NoProfile", L"-NonInteractive", L"-STA", L"-ExecutionPolicy", L"Bypass",
-        L"-File", script.wstring(), L"-Archive", archive.wstring(), L"-Digest", MMX8_SUPPORT_SHA,
-        L"-Build", MMX8_BUILD_W, L"-LauncherFile", executable().wstring(), L"-ResultFile", result.wstring()};
+        L"-File", script.wstring(), L"-Archive", archive.wstring(), L"-Digest", LAUNCHER_SUPPORT_SHA,
+        L"-Build", LAUNCHER_BUILD_W, L"-LauncherFile", executable().wstring(), L"-ResultFile", result.wstring()};
     if (!mode.empty()) args.insert(args.end(), {L"-Mode", mode});
     if (!mode.empty() && mode != L"Existing") args.push_back(L"-Silent");
     if (!folder.empty()) args.insert(args.end(), {L"-Destination", folder.wstring()});

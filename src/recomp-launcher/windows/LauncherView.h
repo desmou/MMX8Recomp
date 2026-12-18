@@ -4,6 +4,8 @@
 namespace launcher_view {
 enum class Page { Home, Display, Picture, Game, Controls, Build, All };
 enum Command { Home = 210, Graphics, Game, Controls, Build, Display, Picture };
+// The Controls page draws two device cards from y 132 to here; its settings start below them.
+inline constexpr int device_cards_bottom = 236;
 
 RECT initial_bounds(DWORD style);
 void enable_dpi();

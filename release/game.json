@@ -1,0 +1,145 @@
+{
+  "app": "Mega Man X8 Recomp",
+  "title": "Mega Man X8",
+  "disc": "Mega Man X8 (USA)",
+  "region": "USA",
+  "serial": "SLUS-20960",
+  "system": "PlayStation 2",
+  "repository": "desmou/MMX8Recomp",
+  "files": "Mega-Man-X8-Recomp",
+  "id": "mega-man-x8-recomp",
+  "env": "MMX8",
+  "short": "mmx8",
+  "names": "MegaManX8Recomp",
+  "game_dir": "games/mmx8",
+  "build_dir": "build/native-mmx8",
+  "memory_card": "mmx8.ps2",
+  "scripts": ["scripts/prepare_windows.ps1", "scripts/build_game.sh", "scripts/mmx8-entries.txt", "scripts/mmx8-widescreen.txt", "scripts/mmx8-hud.txt", "scripts/mmx8-buttons.txt", "scripts/keys.ini"],
+  "linux_scripts": ["scripts/prepare_linux.sh", "scripts/check_disc.py"],
+  "picture": {
+    "lines": 448,
+    "ultrawide": false,
+    "sizes": ["1× (original)", "2× (720p)", "3× (1080p)", "4× (1440p)", "5× (4K)", "6×"]
+  },
+  "display_hint": "120 fps and above show pictures made between the game's own 60. Widescreen shows more of each stage at the sides; the status bars move out to the edges, text and menus keep their shape, and films and menu screens stay 4:3.",
+  "disc_formats": ["iso"],
+  "build_time": "around ten minutes",
+  "options": [],
+  "art": {
+    "title": ["MEGA MAN", "X8"],
+    "recomp": "large",
+    "colors": {
+      "background": "#091321",
+      "panel": "#0d1c2c",
+      "input": "#142739",
+      "white": "#eaf4f9",
+      "secondary": "#a3bbc8",
+      "accent": "#5de8de",
+      "action": "#ffbd55",
+      "action_pressed": "#eea240",
+      "action_hover": "#ffd17b",
+      "ink": "#171b21",
+      "card_rule": "#315160",
+      "frame_edge": "#2c4458",
+      "field_edge": "#345162",
+      "sidebar_rule": "#2b4455",
+      "logo_mark": "#f56064",
+      "footer": "#0f1f2f",
+      "footer_rule": "#324d5b",
+      "disabled_text": "#879baa",
+      "disabled_accent": "#293b4a",
+      "nav_current": "#184350",
+      "nav_pressed": "#214152",
+      "nav_hover": "#1e3949",
+      "nav_rest": "#142739",
+      "nav_rule": "#3d5564",
+      "button_edge": "#3c5663",
+      "hero_from": "#ff0e2435",
+      "hero_to": "#ff0a1627",
+      "hero_dots": "#44568894",
+      "hero_grid": "#4b2a5b6d",
+      "hero_rows": "#4a2a5b6d",
+      "halo": "#920b7283",
+      "halo_edge": "#000f2e3b",
+      "ring": "#ac2a6e80",
+      "ring_light": "#d262dddb",
+      "ring_red": "#ebf55b5f",
+      "tick_major": "#a04895a1",
+      "tick_minor": "#464895a1",
+      "callout_line": "#b468d7d9",
+      "callout_dot": "#fc7ee7e0",
+      "callout_low": "#965e9bb4",
+      "sidebar_from": "#ff142d3e",
+      "sidebar_to": "#ff0c1828",
+      "sidebar_corner": "#ff152d3f",
+      "sidebar_stripes": "#6e355d6f"
+    },
+    "emblem": {
+      "shapes": [
+        {
+          "color": "#ff236d92",
+          "points": [[9, -20], [21, -20], [6, 0], [-6, 0]]
+        },
+        {
+          "color": "#ff1097a7",
+          "points": [[-6, 0], [6, 0], [-9, 20], [-21, 20]]
+        },
+        {
+          "color": "#ffd8fff7",
+          "points": [[-21, -20], [-9, -20], [6, 0], [-6, 0]]
+        },
+        {
+          "color": "#ff20c7c4",
+          "points": [[-6, 0], [6, 0], [21, 20], [9, 20]]
+        }
+      ],
+      "lines": [
+        {
+          "color": "#d7befff7",
+          "width": 0.35,
+          "points": [[-21, -20], [-6, 0]]
+        },
+        {
+          "color": "#b45be5e5",
+          "width": 0.3,
+          "points": [[6, 0], [21, 20]]
+        }
+      ]
+    },
+    "hero": {
+      "angle": 35,
+      "emblems": [[582, 268, 1.1, -18], [752, 196, 1.5, 12], [665, 221, 4.3, 0]],
+      "backdrop": []
+    },
+    "icon": [
+      {
+        "color": "#0d1e2e",
+        "points": [[3, 0], [63, 0], [63, 53], [53, 63], [0, 63], [0, 4]]
+      },
+      {
+        "color": "#1b3c4d",
+        "points": [[3, 0], [51, 0], [0, 52], [0, 4]]
+      },
+      {
+        "color": "#ffbd55",
+        "points": [[47, 4], [59, 4], [56, 7], [44, 7]]
+      },
+      {
+        "color": "#236d92",
+        "points": [[41, 12], [53, 12], [38, 32], [26, 32]]
+      },
+      {
+        "color": "#1097a7",
+        "points": [[26, 32], [38, 32], [23, 52], [11, 52]]
+      },
+      {
+        "color": "#d8fff7",
+        "points": [[11, 12], [23, 12], [38, 32], [26, 32]]
+      },
+      {
+        "color": "#20c7c4",
+        "points": [[26, 32], [38, 32], [53, 52], [41, 52]]
+      }
+    ]
+  }
+}

@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "release"))
 sys.path.insert(0, str(ROOT / "tests"))
 import package
+import shared_launcher_files as shared
 from test_disc_identity import iso
 from test_public_release import constant
 
@@ -101,19 +102,20 @@ class LinuxWorker(unittest.TestCase):
             image.write_bytes(WRONG["other-game.iso"][0])
             data = Path(tmp) / "recompdata"
             data.mkdir()
-            result = subprocess.run(["bash", str(ROOT / "release/launcher_linux.sh"), "--prepare-content", f"--game={image}"],
-                                    capture_output=True, text=True, timeout=120,
-                                    env=dict(__import__("os").environ, RECOMPLAUNCHER_DATA=str(data)))
+            with shared.in_checkout("launcher_linux.sh", shared.linux()) as launcher:
+                result = subprocess.run(["bash", str(launcher), "--prepare-content", f"--game={image}"],
+                                        capture_output=True, text=True, timeout=120,
+                                        env=dict(__import__("os").environ, RECOMPLAUNCHER_DATA=str(data)))
+                # Without the image (the launcher no longer has it) and no installation, it asks for the image again.
+                again = subprocess.run(["bash", str(launcher), "--prepare-content"],
+                                       capture_output=True, text=True, timeout=120,
+                                       env=dict(__import__("os").environ, RECOMPLAUNCHER_DATA=str(data)))
             lines = result.stdout.strip().splitlines()
             self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
             self.assertTrue(any(line.startswith("wrong-input game This disc is SLUS_123.45") for line in lines), lines)
             self.assertTrue(lines[-1].startswith("Linux setup: "), lines)
             self.assertTrue((data / "logs/setup.log").is_file())
             self.assertFalse((data / "Installations").exists())
-            # Without the image (the launcher no longer has it) and no installation, it asks for the image again.
-            again = subprocess.run(["bash", str(ROOT / "release/launcher_linux.sh"), "--prepare-content"],
-                                   capture_output=True, text=True, timeout=120,
-                                   env=dict(__import__("os").environ, RECOMPLAUNCHER_DATA=str(data)))
             self.assertEqual(again.returncode, 1)
             self.assertIn("Choose your Mega Man X8 (USA) disc image again", again.stdout)
 
@@ -126,7 +128,7 @@ class LinuxArchive(unittest.TestCase):
         cls.files = package.linux_files(cls.source, cls.version, package.launcher_art(None)[0][0])
 
     def test_has_what_setup_runs(self):
-        self.assertEqual(self.files[package.LINUX_LAUNCHER], (self.source["release/launcher_linux.sh"], 0o755))
+        self.assertEqual(self.files[package.LINUX_LAUNCHER], (shared.linux().encode("utf-8"), 0o755))
         for name in package.SCRIPTS + package.LINUX_SCRIPTS:
             self.assertIn("Source/" + name, self.files)
         for name in ("port.sh", "setup.sh", "fetch_wgpu.sh", "cxx.sh"):
@@ -147,7 +149,8 @@ class LinuxArchive(unittest.TestCase):
     def test_linux_scripts_leave_the_windows_build_folder_alone(self):
         icon = package.launcher_art(None)[0][0]
         before = package.runtime_revision(package.runtime_files(self.source, icon))
-        changed = dict(self.source, **{name: self.source[name] + b"\n" for name in package.LINUX_SCRIPTS + ("release/launcher_linux.sh",)})
+        changed = dict(self.source, **{name: self.source[name] + b"\n"
+                                       for name in package.LINUX_SCRIPTS + (package.LAUNCHER_VENDOR + "/linux/launcher_linux.sh",)})
         self.assertEqual(package.runtime_revision(package.runtime_files(changed, icon)), before)
 
     def test_archive_is_the_same_bytes_each_time(self):
@@ -174,17 +177,21 @@ class LinuxArchive(unittest.TestCase):
 @unittest.skipUnless(bash(), "needs bash")
 class ShellScripts(unittest.TestCase):
     def test_scripts_parse(self):
-        for name in ("scripts/prepare_linux.sh", "scripts/build_game.sh", "release/launcher_linux.sh"):
+        for name in ("scripts/prepare_linux.sh", "scripts/build_game.sh"):
             result = subprocess.run([bash(), "-n", str(ROOT / name)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, name + result.stderr)
+        with shared.in_checkout("launcher_linux.sh", shared.linux()) as launcher:
+            result = subprocess.run([bash(), "-n", str(launcher)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, "the Linux launcher" + result.stderr)
 
     def test_launcher_finds_its_files_in_a_checkout(self):
-        result = subprocess.run([bash(), str(ROOT / "release/launcher_linux.sh"), "help"], capture_output=True, text=True)
+        with shared.in_checkout("launcher_linux.sh", shared.linux()) as launcher:
+            result = subprocess.run([bash(), str(launcher), "help"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("setup <disc.iso>", result.stdout)
 
     def test_worker_and_launcher_agree(self):
-        launcher = (ROOT / "release/launcher_linux.sh").read_text(encoding="utf-8")
+        launcher = shared.linux()
         worker = (ROOT / "scripts/prepare_linux.sh").read_text(encoding="utf-8")
         build = (ROOT / "scripts/build_game.sh").read_text(encoding="utf-8")
         self.assertIn(f"serial={package.SERIAL}", launcher)

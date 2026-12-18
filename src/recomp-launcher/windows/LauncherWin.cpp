@@ -1,10 +1,12 @@
 // Public Windows launcher. The game is built on this PC from the player's own disc image.
 #define WIN32_LEAN_AND_MEAN
 #include "LauncherView.h"
+#include "game.h"
 #include "WindowsBundle.h"
 #include "WindowsUpdates.h"
 #include "channel.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <commdlg.h>
 #include <cstdio>
@@ -25,16 +27,17 @@ namespace fs = std::filesystem;
 namespace view = launcher_view;
 using view::Page;
 namespace {
-constexpr auto app_name = L"Mega Man X8 Recomp";
-constexpr auto serial = L"SLUS-20960";
-constexpr auto runner = L"build/native-mmx8/ps2run.exe";
-constexpr auto disc_image = L"games/mmx8/disc.iso";
+constexpr auto app_name = GAME_APP_W;
+constexpr auto serial = GAME_SERIAL_W;
+constexpr auto runner = GAME_BUILD_DIR_W L"/ps2run.exe";
+constexpr auto disc_image = GAME_GAME_DIR_W L"/disc.iso";
 
 fs::path source, data, user, root, region, previous, log_path, previous_installations, pending_disc;
 bool portable, standalone, managed;
 HWND main_window, status, action, log_button, rebuild, choose_disc, check_update;
 HWND window_mode, resolution, frame_rate, aspect_ratio, picture_look, sharp_2d, keys_button, saves_button, rebuild_game;
 HWND vsync, fps_counter, dead_zone, hdr, hdr_paper, hdr_peak, button_prompts;
+std::array<HWND, game::options.size()> option_fields{};  // the game's own settings (game::options)
 HWND change_folder, alternate_disc, automatic_updates;
 HWND display_hint, game_hint, controls_hint;
 HMENU options;
@@ -62,7 +65,7 @@ void paths() {
     standalone = portable && !fs::is_regular_file(app / L"portable.txt") && !fs::is_regular_file(source / L"scripts/prepare_windows.ps1");
     data = (portable ? app : app.parent_path()) / L"Data";
     user = data;
-    fs::path installations = env(L"MMX8_INSTALL_ROOT");
+    fs::path installations = env(GAME_ENV_W L"_INSTALL_ROOT");
     fs::path library_data = env(L"RECOMPLAUNCHER_DATA");
     managed = env(L"RECOMPLAUNCHER") == L"1" || !library_data.empty();
     if (managed) {
@@ -71,7 +74,7 @@ void paths() {
         data = user = library_data.empty() ? app / L"recompdata" : library_data;
         // Sixteen digits name the folder, as for the game's build, to leave room in Windows' 259-character
         // paths for a deep library folder. launcher-support.txt holds the whole digest.
-        source = data / L"cache/support" / std::wstring(MMX8_SUPPORT_SHA).substr(0, 16) / L"Source";
+        source = data / L"cache/support" / std::wstring(LAUNCHER_SUPPORT_SHA).substr(0, 16) / L"Source";
         portable = true;
         standalone = false;
         installations = data / L"Installations";
@@ -88,18 +91,19 @@ void paths() {
         if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, roaming)))
             throw std::runtime_error("Windows could not locate this account's game settings.");
         user = fs::path(roaming) / app_name;
+        if (auto test = bundle::test_account(); !test.empty()) user = test / L"Roaming" / app_name;
     }
     if (installations.empty()) installations = data / L"Installations";
     auto tools = data / (managed ? L"cache/tools" : L"Tools");
-    if (!SetEnvironmentVariableW(L"MMX8_TOOL_CACHE", tools.c_str()))
+    if (!SetEnvironmentVariableW(GAME_ENV_W L"_TOOL_CACHE", tools.c_str()))
         throw std::runtime_error("Cannot set the build tools folder.");
     // The game compiles vector programs it meets for the first time while it runs, with the compiler that built it.
     auto compiler = tools / L"portable/llvm-mingw/bin/clang++.exe";
     if (fs::is_regular_file(compiler)) SetEnvironmentVariableW(L"PS2_VU_CXX", compiler.c_str());
-    SetEnvironmentVariableW(L"PS2_WINDOW_TITLE", L"Mega Man X8");
-    if (env(L"MMX8_NO_AUDIO") == L"1") SetEnvironmentVariableW(L"SDL_AUDIODRIVER", L"dummy");
+    SetEnvironmentVariableW(L"PS2_WINDOW_TITLE", GAME_TITLE_W);
+    if (env(GAME_ENV_W L"_NO_AUDIO") == L"1") SetEnvironmentVariableW(L"SDL_AUDIODRIVER", L"dummy");
     updates::set_location(portable, data, managed);
-    root = fs::absolute(installations) / MMX8_RUNTIME_ID;
+    root = fs::absolute(installations) / LAUNCHER_RUNTIME_ID;
     region = root / serial;
     auto setup_log = (managed ? data / L"logs" : root) / L"setup.log";
     if (fs::is_regular_file(setup_log)) log_path = setup_log;
@@ -109,8 +113,8 @@ bool ready(const fs::path& region) {
     std::string marker;
     std::ifstream file(region / L"ready");
     std::getline(file, marker);
-    if (marker != "SLUS-20960") return false;
-    for (auto name : {runner, L"build/native-mmx8/SDL2.dll", disc_image})
+    if (marker != GAME_SERIAL) return false;
+    for (auto name : {runner, GAME_BUILD_DIR_W L"/SDL2.dll", disc_image})
         if (!fs::is_regular_file(region / name)) return false;
     return true;
 }
@@ -134,7 +138,7 @@ using bundle::quote;
 bool have_support() {
     std::string digest;
     std::getline(std::ifstream(source.parent_path() / L"launcher-support.txt"), digest);
-    return std::wstring(digest.begin(), digest.end()) == MMX8_SUPPORT_SHA &&
+    return std::wstring(digest.begin(), digest.end()) == LAUNCHER_SUPPORT_SHA &&
         fs::is_regular_file(source / L"scripts/prepare_windows.ps1") && fs::is_regular_file(source / L"scripts/build_game.sh")
         && fs::is_regular_file(source / L"ps2-native-recomp/scripts/port.sh");
 }
@@ -230,11 +234,17 @@ void write_setting(const fs::path& path, const std::string& text) {
 // keys.ini is the game's own settings file: the quick menu (F1) writes the same lines. The launcher changes single
 // lines and leaves the rest, comments included, as it is.
 struct Settings {
-    int scale = 1, fps = 0, look = 5, sharp = 1, wide = 0;  // wide: the picture shape, 1 for 16:9
+    int scale = 1, fps = 0, look = 5, sharp = 1, wide = 0;  // wide: the picture shape, 0 4:3, 1 16:9, 2 ultrawide (the window's shape)
     int sync = 0, counter = 0, zone = 0;                      // VSync (fast, on, off), the FPS counter (off, on, graph), the stick dead zone (%)
     int hdr = 0, paper = 0, peak = 600;                       // HDR (off, on), its paper white (nits, 0: Windows'), its highlights (nits, 0: not raised)
     int prompts = 0;                                          // the game's button icons: automatic, original, PlayStation, Xbox, Nintendo Switch
+    std::array<int, game::options.size()> own = defaults();  // the game's own settings (game::options): 1 on, 0 off
     bool operator==(const Settings&) const = default;
+    static constexpr std::array<int, game::options.size()> defaults() {
+        std::array<int, game::options.size()> values{};
+        for (size_t i = 0; i < values.size(); ++i) values[i] = game::options[i].standard;
+        return values;
+    }
 };
 const char* const look_words[] = {"crisp", "crisp_edges", "soft", "soft_edges", "sharp", "sharp_edges"};
 const char* const sharp_words[] = {"soft", "sharp", "sharpest"};
@@ -310,6 +320,7 @@ Settings parse_settings(const std::string& text) {
     for (int i = 0; i < 3; ++i) if (sharp == sharp_words[i] || sharp == std::to_string(i)) s.sharp = i;
     auto wide = line_value(text, "widescreen");
     if (wide == "on" || wide == "1" || wide == "yes" || wide == "169") s.wide = 1;
+    if (game::ultrawide && (wide == "ultrawide" || wide == "2" || wide == "fill")) s.wide = 2;
     auto sync = line_value(text, "vsync"), counter = line_value(text, "showfps"), zone = line_value(text, "stickdeadzone");
     for (int i = 0; i < 3; ++i) if (sync == sync_words[i]) s.sync = i;
     if (sync == "1" || sync == "yes") s.sync = 1;
@@ -333,6 +344,11 @@ Settings parse_settings(const std::string& text) {
     if (prompts == "game" || prompts == "ps2") s.prompts = 1;
     if (prompts == "ps" || prompts == "psx") s.prompts = 2;
     if (prompts == "nintendo" || prompts == "nintendoswitch") s.prompts = 4;
+    for (size_t i = 0; i < game::options.size(); ++i) {
+        auto value = line_value(text, game::options[i].key);
+        if (value == "on" || value == "1" || value == "yes") s.own[i] = 1;
+        if (value == "off" || value == "0" || value == "no") s.own[i] = 0;
+    }
     return s;
 }
 std::string settings_text(std::string text, const Settings& was, const Settings& now) {
@@ -340,7 +356,8 @@ std::string settings_text(std::string text, const Settings& was, const Settings&
     if (now.fps != was.fps) text = with_line(text, "fps", "fps = " + (now.fps ? std::to_string(now.fps) : std::string("off")));
     if (now.look != was.look) text = with_line(text, "look", std::string("look = ") + look_words[now.look]);
     if (now.sharp != was.sharp) text = with_line(text, "sharp2d", std::string("sharp_2d = ") + sharp_words[now.sharp]);
-    if (now.wide != was.wide) text = with_line(text, "widescreen", now.wide ? "widescreen = on" : "widescreen = off");
+    if (now.wide != was.wide)
+        text = with_line(text, "widescreen", now.wide == 2 ? "widescreen = ultrawide" : now.wide ? "widescreen = on" : "widescreen = off");
     if (now.sync != was.sync) text = with_line(text, "vsync", std::string("vsync = ") + sync_words[now.sync]);
     if (now.counter != was.counter) text = with_line(text, "showfps", std::string("show_fps = ") + counter_words[now.counter]);
     if (now.zone != was.zone) text = with_line(text, "stickdeadzone", "stick_deadzone = " + std::to_string(now.zone));
@@ -349,17 +366,21 @@ std::string settings_text(std::string text, const Settings& was, const Settings&
         text = with_line(text, "hdrpaperwhite", "hdr_paper_white = " + (now.paper ? std::to_string(now.paper) : std::string("windows")));
     if (now.peak != was.peak) text = with_line(text, "hdrpeak", "hdr_peak = " + (now.peak ? std::to_string(now.peak) : std::string("off")));
     if (now.prompts != was.prompts) text = with_line(text, "buttonprompts", std::string("button_prompts = ") + prompt_words[now.prompts]);
+    for (size_t i = 0; i < game::options.size(); ++i)
+        if (now.own[i] != was.own[i])
+            text = with_line(text, game::options[i].key, std::string(game::options[i].name) + (now.own[i] ? " = on" : " = off"));
     return text;
 }
 // A first start picks the resolution that fills this PC's screen, and made pictures only on a screen that refreshes
-// at one of the offered rates.
+// at one of the offered rates. Each step of the resolution adds the height of one of the game's pictures
+// (game::picture_lines).
 Settings automatic_settings() {
     Settings s;
     DEVMODEW mode{};
     mode.dmSize = sizeof(mode);
     if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode)) {
         const int lines = static_cast<int>(std::min<DWORD>(mode.dmPelsHeight, mode.dmPelsWidth * 3 / 4));
-        s.scale = std::clamp((lines + 447) / 448, 1, 6);
+        s.scale = std::clamp((lines + game::picture_lines - 1) / game::picture_lines, 1, 6);
         const int hz = static_cast<int>(mode.dmDisplayFrequency);
         for (int rate : {120, 180, 240})
             if (hz >= rate - 5 && hz <= rate + 5) s.fps = rate;
@@ -387,10 +408,10 @@ void save_settings(const Settings& wanted) {
 }
 bool fullscreen_setting() { return GetPrivateProfileIntW(L"Launcher", L"Fullscreen", 0, launcher_file().c_str()) != 0; }
 
-std::vector<std::wstring> game(bool verify, bool fullscreen = false) {
+std::vector<std::wstring> game_command(bool verify, bool fullscreen = false) {
     auto selected = playable();
-    if (selected.empty()) throw std::runtime_error("Choose the image of your Mega Man X8 (USA) disc to complete setup first.");
-    std::vector<std::wstring> args{(selected / runner).wstring(), L"--disc", disc_image, L"--game-dir", L"games/mmx8"};
+    if (selected.empty()) throw std::runtime_error("Choose the image of your " GAME_DISC " disc to complete setup first.");
+    std::vector<std::wstring> args{(selected / runner).wstring(), L"--disc", disc_image, L"--game-dir", GAME_GAME_DIR_W};
     if (verify) {
         args.insert(args.end(), {L"--frames", L"600"});
         return args;
@@ -398,9 +419,9 @@ std::vector<std::wstring> game(bool verify, bool fullscreen = false) {
     fs::create_directories(user / L"Memory Cards");
     keys_text();
     args.insert(args.end(), {fullscreen ? L"--fullscreen" : L"--window", L"--quick-dir", user.wstring(),
-                             L"--memcard", (user / L"Memory Cards/mmx8.ps2").wstring()});
+                             L"--memcard", (user / L"Memory Cards/" GAME_MEMORY_CARD_W).wstring()});
     // For tests: more ps2run arguments, separated by spaces (--frames 600 ends the run by itself).
-    std::wistringstream extra(env(L"MMX8_GAME_ARGS"));
+    std::wistringstream extra(env(GAME_ENV_W L"_GAME_ARGS"));
     for (std::wstring word; extra >> word;) args.push_back(word);
     return args;
 }
@@ -460,17 +481,22 @@ DWORD finish() {
 }
 
 // RecompLauncher captures the prepare process's standard output and tracks Play until exit.
+void prune();
+// RecompLauncher's setup step. Once this version's build is ready, the builds of earlier versions go (prune), keeping
+// the newest of them, as a Portable installation does.
 int managed_prepare(const std::vector<std::wstring>& args) {
     fs::path image;
     if (args.size() == 2 && args[1].starts_with(L"--game=")) image = args[1].substr(7);
     else if (args.size() != 1) throw std::runtime_error("Use --prepare-content --game=PATH.");
     if (image.empty() && ready(region)) {
         std::puts("progress 1 Already built");
+        std::fflush(stdout);
+        prune();
         return 0;
     }
     // Without the image the build starts again from the copy an installation kept.
     auto retained = fs::is_regular_file(region / disc_image) ? region : previous;
-    if (image.empty() && retained.empty()) throw std::runtime_error("Select the image of your Mega Man X8 (USA) disc (SLUS-20960) to build.");
+    if (image.empty() && retained.empty()) throw std::runtime_error("Select the image of your " GAME_DISC " disc (" GAME_SERIAL ") to build.");
     std::puts("progress 0.01 Preparing the launcher files");
     std::fflush(stdout);
     start(setup(image.empty() ? retained : image, image.empty()), true);
@@ -487,11 +513,13 @@ int managed_prepare(const std::vector<std::wstring>& args) {
         std::fflush(stdout);
     } while (state == WAIT_TIMEOUT);
     if (state != WAIT_OBJECT_0) throw std::runtime_error("Could not wait for disc setup.");
-    return int(finish());
+    DWORD code = finish();
+    if (!code) prune();
+    return int(code);
 }
 
 int managed_play(const std::vector<std::wstring>& args) {
-    if (!ready(region)) throw std::runtime_error("Set up your Mega Man X8 (USA) disc before pressing Play.");
+    if (!ready(region)) throw std::runtime_error("Set up your " GAME_DISC " disc before pressing Play.");
     if (!have_support()) install_location({}, false);
     bool fullscreen = env(L"RECOMPLAUNCHER_MODE") == L"bigpicture";
     auto was = parse_settings(keys_text());
@@ -512,7 +540,10 @@ int managed_play(const std::vector<std::wstring>& args) {
             for (int n = 0; n < 6; ++n) if (word(arg, 7) == look_words[n]) { settings.look = n; known = true; }
         } else if (arg.starts_with(L"--sharp-2d=")) {
             for (int n = 0; n < 3; ++n) if (word(arg, 11) == sharp_words[n]) { settings.sharp = n; known = true; }
-        } else if (arg == L"--aspect=4:3" || arg == L"--aspect=16:9") { settings.wide = arg == L"--aspect=16:9"; known = true; }
+        } else if (arg == L"--aspect=4:3" || arg == L"--aspect=16:9" || (game::ultrawide && arg == L"--aspect=ultrawide")) {
+            settings.wide = arg == L"--aspect=ultrawide" ? 2 : arg == L"--aspect=16:9" ? 1 : 0;
+            known = true;
+        }
         else if (arg.starts_with(L"--vsync=")) {
             for (int n = 0; n < 3; ++n) if (word(arg, 8) == sync_words[n]) { settings.sync = n; known = true; }
         } else if (arg.starts_with(L"--fps-counter=")) {
@@ -527,26 +558,160 @@ int managed_play(const std::vector<std::wstring>& args) {
         } else if (arg.starts_with(L"--button-prompts=")) {
             for (int n = 0; n < 5; ++n) if (word(arg, 17) == prompt_words[n]) { settings.prompts = n; known = true; }
         }
+        for (size_t n = 0; n < game::options.size(); ++n)
+            if (arg == std::wstring(game::options[n].flag) + L"=on" || arg == std::wstring(game::options[n].flag) + L"=off") {
+                settings.own[n] = arg.ends_with(L"=on");
+                known = true;
+            }
         if (!known) throw std::runtime_error("Unsupported Play option. Review your RecompLauncher launch options.");
     }
     if (settings != was) save_settings(settings);
-    start(game(false, fullscreen), false);
+    start(game_command(false, fullscreen), false);
     WaitForSingleObject(child, INFINITE);
     return int(finish());
 }
 
-// An older launcher opened by hand hands over to the newest Standard installation.
-bool open_installed_version() {
-    constexpr auto prefs = L"Software\\Mega Man X8 Recomp";
-    DWORD build = 0, size = sizeof(build);
-    if (RegGetValueW(HKEY_CURRENT_USER, prefs, L"InstalledBuild", RRF_RT_REG_DWORD, nullptr, &build, &size) != ERROR_SUCCESS
-        || build <= MMX8_BUILD_NUMBER) return false;
+// The Standard installation registered in this Windows account: its folder and launcher number, or none if its
+// launcher is gone.
+struct Registered {
+    DWORD build = 0;
+    fs::path folder, exe;
+};
+Registered registered() {
+    auto prefs = bundle::registry_key();
+    Registered found;
+    DWORD size = sizeof(found.build);
+    if (RegGetValueW(HKEY_CURRENT_USER, prefs.c_str(), L"InstalledBuild", RRF_RT_REG_DWORD, nullptr, &found.build, &size) != ERROR_SUCCESS
+        || !found.build) return {};
     wchar_t base[32768];
     DWORD bytes = sizeof(base);
-    if (RegGetValueW(HKEY_CURRENT_USER, prefs, L"InstallDir", RRF_RT_REG_SZ, nullptr, base, &bytes) != ERROR_SUCCESS) return false;
-    auto exe = fs::path(base) / std::to_wstring(build) / (std::wstring(app_name) + L".exe");
-    if (!fs::path(base).is_absolute() || !fs::is_regular_file(exe)) return false;
+    if (RegGetValueW(HKEY_CURRENT_USER, prefs.c_str(), L"InstallDir", RRF_RT_REG_SZ, nullptr, base, &bytes) != ERROR_SUCCESS) return {};
+    found.folder = base;
+    found.exe = found.folder / std::to_wstring(found.build) / (std::wstring(app_name) + L".exe");
+    if (!found.folder.is_absolute() || !fs::is_regular_file(found.exe)) return {};
+    return found;
+}
+bool open(const fs::path& exe) {
     return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, nullptr, SW_SHOW)) > 32;
+}
+
+// An older launcher opened by hand hands over to the newest Standard installation.
+bool open_installed_version() {
+    auto installed = registered();
+    return installed.build > LAUNCHER_BUILD_NUMBER && open(installed.exe);
+}
+
+// A downloaded launcher opened by hand, with a Standard installation on this PC, opens that installation instead of
+// offering a new one: at once if it is this version or newer, after asking if it is older (the update installs this
+// launcher beside it, which then builds the game again from the disc image the installation kept). No, or an
+// installation this account no longer has, leaves the choice of a new or portable installation.
+bool hand_over_to_installation() {
+    auto installed = registered();
+    if (!installed.build) return false;
+    if (installed.build >= LAUNCHER_BUILD_NUMBER) return open(installed.exe);
+    if (FindWindowW(bundle::window_class().c_str(), nullptr)) {
+        MessageBoxW(nullptr, GAME_APP_W L" is open. Close it, then open this launcher again to update your installation.",
+                    app_name, MB_ICONINFORMATION);
+        return true;
+    }
+    auto question = std::wstring(L"An earlier version of " GAME_APP_W L" is installed on this PC, in\n") +
+        installed.folder.wstring() + L"\n\nUpdate it to " LAUNCHER_VERSION_W L"? Your saves and settings are kept. If this "
+        L"version changes the game itself, it is built again once from the disc image your installation kept.\n\n"
+        L"Choose No to set up a separate installation instead.";
+    if (MessageBoxW(nullptr, question.c_str(), app_name, MB_YESNO | MB_ICONQUESTION) != IDYES) return false;
+    auto launcher = bundle::install(L"Standard", installed.folder);
+    if (launcher.empty()) return false;
+    bundle::open_launcher(launcher);
+    return true;
+}
+
+bool build_name(const std::wstring& name) {
+    return name.size() == 16 && name.find_first_not_of(L"0123456789abcdef") == std::wstring::npos;
+}
+int launcher_number(const std::wstring& name) {
+    if (name.empty() || name.size() > 9 || name[0] == L'0' || name.find_first_not_of(L"0123456789") != std::wstring::npos) return 0;
+    return std::stoi(name);
+}
+// A folder is renamed before it is removed: Windows refuses to rename one in use (a game or launcher running from it),
+// so nothing is removed from under a running program, and a removal cut short leaves no folder that looks whole.
+void retire(const fs::path& folder) {
+    std::error_code ec;
+    auto parked = folder.parent_path() / (L".old-" + folder.filename().wstring());
+    if (fs::exists(parked, ec)) return;
+    fs::rename(folder, parked, ec);
+    if (!ec) fs::remove_all(parked, ec);
+}
+
+// Once the game is built, an installation keeps that build and the one before it, so the previous version still
+// opens from its own launcher; older builds go, and in a Standard installation the launchers older than the previous
+// version's. Each launcher has its build's folder name compiled in. Builds in an installation that was moved, a
+// newer launcher's, and RecompLauncher's library are left alone.
+void prune_builds() {
+    std::error_code ec;
+    auto base = root.parent_path();
+    std::vector<std::wstring> builds;
+    std::vector<fs::path> leftovers;
+    for (const auto& entry : fs::directory_iterator(base, ec)) {
+        auto name = entry.path().filename().wstring();
+        if (name.starts_with(L".old-")) leftovers.push_back(entry.path());
+        else if (build_name(name) && entry.is_directory(ec)) builds.push_back(name);
+    }
+    auto current = root.filename().wstring();
+    std::wstring before;
+    struct Launcher { int number; fs::path folder; std::wstring build; };
+    std::vector<Launcher> launchers;
+    int own = 0, rollback = 0;
+    if (!portable) {
+        auto app = bundle::executable().parent_path();
+        own = launcher_number(app.filename().wstring());
+        if (own) {
+            for (const auto& entry : fs::directory_iterator(app.parent_path(), ec)) {
+                int number = launcher_number(entry.path().filename().wstring());
+                auto exe = entry.path() / (std::wstring(app_name) + L".exe");
+                if (!number || !fs::is_regular_file(exe, ec) || !fs::is_regular_file(entry.path() / L"installed.txt", ec)) continue;
+                if (number > own) return;  // a newer launcher looks after this installation
+                Launcher found{number, entry.path(), {}};
+                auto bytes = read_file(exe);
+                for (const auto& build : builds) {
+                    std::string needle;
+                    for (wchar_t c : build) { needle += static_cast<char>(c); needle += '\0'; }
+                    if (bytes.find(needle) != std::string::npos) { found.build = build; break; }
+                }
+                launchers.push_back(found);
+            }
+            for (const auto& l : launchers)
+                if (l.number < own && l.number > rollback && !l.build.empty() && l.build != current && ready(base / l.build / serial)) {
+                    rollback = l.number;
+                    before = l.build;
+                }
+        }
+    }
+    if (before.empty()) {
+        fs::path found;
+        find_previous(base, found);
+        if (!found.empty()) before = found.parent_path().filename().wstring();
+    }
+    for (const auto& folder : leftovers) fs::remove_all(folder, ec);
+    for (const auto& build : builds)
+        if (build != current && build != before) retire(base / build);
+    for (const auto& l : launchers)
+        if (l.number < own && (rollback ? l.number < rollback : l.build != current && l.build != before)) retire(l.folder);
+}
+// Under RecompLauncher each release replaces the last in one support folder of its own ({data}/cache/support/<digest>),
+// which only that release uses: the others go.
+void prune_support() {
+    std::error_code ec;
+    auto own = source.parent_path();
+    for (const auto& entry : fs::directory_iterator(own.parent_path(), ec))
+        if (entry.path() != own && build_name(entry.path().filename().wstring()) && entry.is_directory(ec)) retire(entry.path());
+}
+// Tidying never stops the launcher: what could not be removed now is left for the next time.
+void prune() {
+    if (standalone || !ready(region)) return;
+    try {
+        prune_builds();
+        if (managed) prune_support();
+    } catch (...) {}
 }
 
 void item(HWND box, int value, const wchar_t* label) {
@@ -581,21 +746,24 @@ void read_settings() {
     if (index_of(hdr_peak, s.peak) == -1) item(hdr_peak, s.peak, (L"Up to " + std::to_wstring(s.peak) + L" nits").c_str());
     SendMessageW(hdr_peak, CB_SETCURSEL, index_of(hdr_peak, s.peak), 0);
     SendMessageW(button_prompts, CB_SETCURSEL, index_of(button_prompts, s.prompts), 0);
+    for (size_t i = 0; i < game::options.size(); ++i)
+        SendMessageW(option_fields[i], CB_SETCURSEL, index_of(option_fields[i], s.own[i]), 0);
 }
 void store_settings() {
     Settings s{selected(resolution), selected(frame_rate), selected(picture_look), selected(sharp_2d), selected(aspect_ratio),
                selected(vsync), selected(fps_counter), selected(dead_zone), selected(hdr), selected(hdr_paper), selected(hdr_peak),
                selected(button_prompts)};
+    for (size_t i = 0; i < game::options.size(); ++i) s.own[i] = selected(option_fields[i]);
     save_settings(s);
 }
 
 void refresh(const wchar_t* message = nullptr) {
     bool current = ready(region);
     bool installed = current || !previous.empty();
-    SetWindowTextW(status, message ? message : current ? L"Mega Man X8 is installed on this PC."
+    SetWindowTextW(status, message ? message : current ? GAME_TITLE_W L" is installed on this PC."
         : installed ? L"Use Update Game to build this version from your installed disc image."
-        : standalone ? L"Choose ISO… for a new installation, or use an existing Standard or Portable installation."
-        : L"Click Choose ISO… to select the image of your Mega Man X8 (USA) disc (SLUS-20960).");
+        : standalone ? GAME_CHOOSE_W L" for a new installation, or use an existing Standard or Portable installation."
+        : L"Click " GAME_CHOOSE_W L" to select " GAME_DISC_CHOICE_W L" " GAME_DISC_W L" disc (" GAME_SERIAL_W L").");
     bool idle = !child && !reserved;
     EnableWindow(action, current && idle);
     EnableWindow(choose_disc, idle && !current);
@@ -616,15 +784,15 @@ void refresh(const wchar_t* message = nullptr) {
     for (auto control : {window_mode, resolution, frame_rate, aspect_ratio, picture_look, sharp_2d, vsync, fps_counter, dead_zone, hdr, hdr_paper,
                          hdr_peak, button_prompts})
         EnableWindow(control, idle && !standalone);
+    for (auto control : option_fields) EnableWindow(control, idle && !standalone);
     EnableWindow(log_button, !log_path.empty());
     EnableWindow(keys_button, idle && !standalone);
     EnableWindow(saves_button, !standalone);
     SetWindowTextW(display_hint, standalone ? L"Graphics settings unlock after disc setup."
-        : L"120 fps and above show pictures made between the game's own 60. Widescreen shows more of each stage at the sides; "
-          L"the status bars move out to the edges, text and menus keep their shape, and films and menu screens stay 4:3.");
+        : GAME_DISPLAY_HINT_W);
     SetWindowTextW(game_hint, standalone ? L"Game settings unlock after disc setup." : L"");
     SetWindowTextW(controls_hint, standalone ? L"Complete disc setup to edit your keys."
-                                             : L"During play, press F1 and choose Keys to see or change them.");
+                                             : L"Or during play: F1, then Keys.");
     view::set_install_state(installed, current, standalone, portable);
 }
 
@@ -632,13 +800,13 @@ void click(bool disc = false, bool reuse = false, fs::path input = {}) {
     if (child) return;
     if (!disc && !reuse) {
         if (playable().empty()) return;
-        start(game(false, fullscreen_setting()), false);
+        start(game_command(false, fullscreen_setting()), false);
         refresh(L"Playing. Close the game to return here.");
         ShowWindow(main_window, SW_MINIMIZE);
     } else {
         if (ready(region) && input != region) { refresh(); return; }
-        if (input.empty()) input = reuse ? previous : choose(main_window, L"Choose the image of your Mega Man X8 (USA) disc",
-                                                             L"PlayStation 2 disc images (*.iso)\0*.iso\0All files\0*.*\0");
+        if (input.empty()) input = reuse ? previous : choose(main_window, L"Choose the image of your " GAME_DISC_W L" disc",
+                                                             GAME_SYSTEM_W L" disc images" GAME_DISC_PATTERN_W L"All files\0*.*\0");
         if (input.empty()) return;
         if (!install_location(input)) return;
         read_settings();
@@ -721,7 +889,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             AppendMenuW(options, MF_STRING, 107, L"Choose Installation Folder…");
 
             action = view::button(Page::All, L"Play", IDOK, 28, 204, 265, 49);
-            choose_disc = view::button(Page::All, L"Choose ISO…", 106, 28, 204, 265, 49);
+            choose_disc = view::button(Page::All, GAME_CHOOSE_W, 106, 28, 204, 265, 49);
             rebuild = view::button(Page::All, L"Use existing installation…", 103, 28, 261, 265, 29);
             view::button(Page::All, L"Home", view::Home, 28, 306, 265, 34);
             view::button(Page::All, L"Graphics", view::Graphics, 28, 343, 265, 34);
@@ -737,8 +905,8 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             item(window_mode, 0, L"Windowed");
             item(window_mode, 1, L"Fullscreen");
             resolution = view::field(Page::Display, L"Resolution", 111, 222);
-            const wchar_t* sizes[] = {L"1× (original)", L"2× (720p)", L"3× (1080p)", L"4× (1440p)", L"5× (4K)", L"6×"};
-            for (int scale = 1; scale <= 6; ++scale) item(resolution, scale, sizes[scale - 1]);
+            // each step adds the height of one of the game's pictures (automatic_settings)
+            for (int scale = 1; scale <= 6; ++scale) item(resolution, scale, game::picture_sizes[scale - 1]);
             frame_rate = view::field(Page::Display, L"Frame rate", 113, 267);
             item(frame_rate, 0, L"Original (60 fps)");
             for (int rate : {120, 180, 240})
@@ -746,11 +914,25 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             aspect_ratio = view::field(Page::Display, L"Aspect ratio", 118, 312);
             item(aspect_ratio, 0, L"Original (4:3)");
             item(aspect_ratio, 1, L"Widescreen (16:9)");
+            if (game::ultrawide) item(aspect_ratio, 2, L"Ultrawide (fills the window)");
             vsync = view::field(Page::Display, L"VSync", 119, 357);
             item(vsync, 0, L"Fast (no tearing, no waiting)");
             item(vsync, 1, L"On (waits for the screen)");
             item(vsync, 2, L"Off (tearing allowed)");
-            display_hint = view::label(Page::Display, L"", 376, 405, 548, 80);
+            // The game's own settings (game::options), each below the launcher's own on its page, with control ids
+            // from 128. Returns the place of what follows them.
+            auto own_settings = [](Page page, int y) {
+                for (size_t i = 0; i < game::options.size(); ++i)
+                    if (game::options[i].page == page) {
+                        option_fields[i] = view::field(page, game::options[i].label, 128 + static_cast<int>(i), y);
+                        for (int n : {0, 1}) item(option_fields[i], game::options[i].values[n], game::options[i].labels[n]);
+                        y += 45;
+                    }
+                return y;
+            };
+            // The note fills the page below the settings, however many the game has.
+            const int hint_top = own_settings(Page::Display, 402) - 1;
+            display_hint = view::label(Page::Display, L"", 376, hint_top, 562, 489 - hint_top);
 
             picture_look = view::field(Page::Picture, L"Picture look", 112, 177);
             item(picture_look, 5, L"Sharp + smooth edges");
@@ -779,32 +961,35 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             view::label(Page::Picture, L"During play, F1 opens the quick menu with the same settings.", 376, 446, 548, 28);
 
             view::label(Page::Game,
-                        L"The game saves to a PlayStation 2 memory card file. F5 makes a quick save of the "
+                        L"The game saves to a " GAME_SYSTEM_W L" memory card file. F5 makes a quick save of the "
                         L"whole game and F8 loads it.",
                         376, 132, 548, 62);
             saves_button = view::button(Page::Game, L"Open saves folder", 123, 375, 206, 222, 38);
             view::label(Page::Game,
-                        L"During play:  F1 quick menu  ·  F2 picture look  ·  F5 quick save  ·  F8 quick load  ·  "
+                        L"During play:  F1 quick menu  ·  F2 picture look  ·  F5 quick save  ·  F8 quick load\n"
                         L"F9 problem report  ·  F11 or Alt+Enter full screen",
                         376, 268, 548, 62);
             game_hint = view::label(Page::Game, L"", 376, 421, 548, 35);
 
-            dead_zone = view::field(Page::Controls, L"Stick dead zone", 121, 177);
+            // below the two device cards drawn at the top of the page (launcher_view::input_devices)
+            constexpr int controls_top = view::device_cards_bottom + 16;
+            dead_zone = view::field(Page::Controls, L"Stick dead zone", 121, controls_top);
             item(dead_zone, 0, L"The game's own");
             for (int z : zones)
                 if (z) item(dead_zone, z, (std::to_wstring(z) + L"%").c_str());
-            button_prompts = view::field(Page::Controls, L"Button prompts", 127, 222);
+            button_prompts = view::field(Page::Controls, L"Button prompts", 127, controls_top + 45);
             item(button_prompts, 0, L"Automatic (as your controller)");
             item(button_prompts, 1, L"The game's own");
             item(button_prompts, 2, L"PlayStation");
             item(button_prompts, 3, L"Xbox");
             item(button_prompts, 4, L"Nintendo Switch");
+            const int controls_more = own_settings(Page::Controls, controls_top + 90) - (controls_top + 90);
             view::label(Page::Controls,
-                        L"A controller works as soon as it is plugged in. The keys and mouse buttons for each "
-                        L"button of the game's controller are lines in keys.ini.",
-                        376, 274, 544, 62);
-            keys_button = view::button(Page::Controls, L"Edit keys…", 108, 375, 344, 240, 44);
-            controls_hint = view::label(Page::Controls, L"", 376, 406, 543, 56);
+                        L"A controller works as soon as it is plugged in. Edit keys opens keys.ini, where each button "
+                        L"of the game's controller has its keys and mouse buttons.",
+                        376, controls_top + controls_more + 92, 562, 42);
+            keys_button = view::button(Page::Controls, L"Edit keys…", 108, 375, controls_top + controls_more + 142, 240, 40);
+            controls_hint = view::label(Page::Controls, L"", 632, controls_top + controls_more + 152, 306, 24);
 
             change_folder = view::button(Page::Build, L"Choose installation folder…", 107, 375, 140, 270, 38);
             alternate_disc = view::button(Page::Build, L"Set up from disc…", 151, 653, 140, 285, 38);
@@ -890,12 +1075,12 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (LOWORD(wp) == 101) {
                 if (standalone)
                     MessageBoxW(h,
-                                L"Select Choose ISO… and open the .iso image made from your own Mega Man X8 (USA) "
-                                L"disc (SLUS-20960).\n\n"
+                                L"Select " GAME_CHOOSE_W L" and open " GAME_DISC_OPEN_W L" " GAME_DISC_W L" "
+                                L"disc (" GAME_SERIAL_W L").\n\n"
                                 L"Choose a writable folder. Portable keeps the game and saves together. Standard "
                                 L"adds a Start menu shortcut and stores your saves in your Windows profile.\n\n"
                                 L"Allow about 2 GB beyond the disc image and internet access for the first build, "
-                                L"which takes around ten minutes. "
+                                L"which takes " GAME_BUILD_TIME_W L". "
                                 L"If the game is already installed, select Use existing installation… on Home.",
                                 L"Setup Guide", MB_OK | MB_ICONINFORMATION);
                 else
@@ -922,7 +1107,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (LOWORD(wp) == 104 && !managed && !child && !reserved) {
                 if (!updates::configured()) {
-                    if (reinterpret_cast<INT_PTR>(ShellExecuteW(h, L"open", MMX8_RELEASES_W, nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+                    if (reinterpret_cast<INT_PTR>(ShellExecuteW(h, L"open", LAUNCHER_RELEASES_W, nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
                         refresh(L"Open the project's Releases page on GitHub in a browser to check for updates.");
                 }
                 else if (install_location()) updates::check(h, true);
@@ -945,7 +1130,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         throw std::runtime_error("Windows could not save the setting to the game folder.");
                 }
                 if (LOWORD(wp) == 111 || LOWORD(wp) == 112 || LOWORD(wp) == 113 || LOWORD(wp) == 117 || LOWORD(wp) == 118 ||
-                    (LOWORD(wp) >= 119 && LOWORD(wp) <= 121) || (LOWORD(wp) >= 124 && LOWORD(wp) <= 127)) store_settings();
+                    (LOWORD(wp) >= 119 && LOWORD(wp) <= 121) || (LOWORD(wp) >= 124 && LOWORD(wp) <= 129)) store_settings();
             }
             return 0;
         case WM_APP + 1:
@@ -953,6 +1138,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (!pending_disc.empty()) click(true, false, pending_disc);
             else if (!managed && !standalone && !ready(region) && !previous.empty() && !fs::exists(root / L"setup.log"))
                 click(false, true);
+            else if (!child) prune();
             if (IsWindow(h) && !child && !standalone) updates::check(h, false);
             return 0;
         case WM_COPYDATA: {
@@ -990,6 +1176,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 KillTimer(h, 1);
                 ShowWindow(h, SW_RESTORE);
                 read_settings();
+                if (!code && preparing) prune();
                 refresh(code ? L"The process stopped. Open Log for the error." :
                         preparing ? L"Setup complete. Select Play." : nullptr);
                 if (code && preparing) build_progress(true);
@@ -1009,7 +1196,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             PostQuitMessage(0);
             return 0;
         }
-    } catch (const std::exception& e) { MessageBoxA(h, e.what(), "Mega Man X8 Recomp", MB_ICONERROR); }
+    } catch (const std::exception& e) { MessageBoxA(h, e.what(), GAME_APP, MB_ICONERROR); }
     return DefWindowProcW(h, msg, wp, lp);
 }
 }
@@ -1057,13 +1244,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             if (args[0] == L"--prepare" && args.size() == 2) start(setup(args[1]), true);
             else if (args[0] == L"--update-game" && ready(region) && args.size() == 1) return 0;
             else if (args[0] == L"--update-game" && !previous.empty() && args.size() == 1) start(setup(previous, true), true);
-            else if (args[0] == L"--verify" && args.size() == 1) start(game(true), false, true);
+            else if (args[0] == L"--verify" && args.size() == 1) start(game_command(true), false, true);
             else throw std::runtime_error("Use --prepare IMAGE for first setup, --update-game to rebuild an installation, or --verify.");
             WaitForSingleObject(child, INFINITE);
-            return int(finish());
+            bool built = preparing;
+            DWORD code = finish();
+            if (!code && built) prune();
+            return int(code);
         }
         if (pending_disc.empty() && !portable && open_installed_version()) return 0;
-        std::wstring window_class = L"MegaManX8RecompLauncher";
+        if (standalone && args.empty() && hand_over_to_installation()) return 0;
+        std::wstring window_class = bundle::window_class();
         if (portable) {
             auto folder = source.parent_path().wstring();
             CharLowerBuffW(folder.data(), static_cast<DWORD>(folder.size()));
@@ -1097,7 +1288,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (!RegisterClassExW(&wc)) return 1;
         const DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
         const RECT r = view::initial_bounds(style);
-        auto h = CreateWindowW(wc.lpszClassName, L"Mega Man X8 Recomp " MMX8_VERSION_W, style, r.left, r.top,
+        auto h = CreateWindowW(wc.lpszClassName, GAME_APP_W L" " LAUNCHER_VERSION_W, style, r.left, r.top,
                                r.right - r.left, r.bottom - r.top, nullptr, nullptr, instance, nullptr);
         if (!h) return 1;
         ShowWindow(h, show);
@@ -1118,7 +1309,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         return 0;
     } catch (const std::exception& e) {
         if (args.empty() || (!managed && (args[0] == L"--setup-disc" || args[0] == L"--apply-update" || args[0] == L"/S")))
-            MessageBoxA(nullptr, e.what(), "Mega Man X8 Recomp", MB_ICONERROR);
+            MessageBoxA(nullptr, e.what(), GAME_APP, MB_ICONERROR);
         else std::fprintf(stderr, "%s\n", e.what());
         return 1;
     }

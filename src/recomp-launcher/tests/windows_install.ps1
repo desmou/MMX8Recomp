@@ -22,12 +22,12 @@ $default = Join-Path $Root 'old default'
 $menu = Join-Path $Root 'Start Menu'
 $pocket = Join-Path $Root 'Portable copy'
 $standard = Join-Path $Root 'Chosen games'
-$link = Join-Path $menu 'Mega Man X8 Recomp.lnk'
+$link = Join-Path $menu '@@APP@@.lnk'
 
 $player = Install-Player $Archive $Digest 4 'Portable' $pocket $null $default $menu
-Check ($player -eq (Join-Path $pocket 'Mega Man X8 Recomp.exe')) 'Portable executable misplaced'
+Check ($player -eq (Join-Path $pocket '@@APP@@.exe')) 'Portable executable misplaced'
 Check (!(Test-Path -LiteralPath (Join-Path $pocket 'installed.txt')) -and !(Test-Path -LiteralPath $menu)) 'Portable desktop integration'
-$card = Join-Path $pocket 'Data\Memory Cards\mmx8.ps2'
+$card = Join-Path $pocket 'Data\Memory Cards\@@MEMORY_CARD@@'
 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($card))
 [IO.File]::WriteAllText($card, 'portable save fixture')
 [IO.File]::WriteAllText($player, 'previous launcher fixture')
@@ -39,7 +39,7 @@ Check ([IO.File]::ReadAllText($player) -eq 'player fixture' -and [IO.File]::Read
 
 $registry.Values['InstalledBuild'] = 2
 $exe = Install-Player $Archive $Digest 4 'Standard' $standard $registry $default $menu
-Check ($exe -eq (Join-Path $standard '4\Mega Man X8 Recomp.exe') -and [IO.File]::Exists($exe)) 'Standard destination ignored'
+Check ($exe -eq (Join-Path $standard '4\@@APP@@.exe') -and [IO.File]::Exists($exe)) 'Standard destination ignored'
 Check ([IO.File]::Exists((Join-Path $standard '4\installed.txt')) -and !(Test-Path -LiteralPath $default)) 'Unexpected default directory'
 Check ($registry.Values['InstallDir'] -eq $standard -and $registry.Values['InstalledBuild'] -eq 4) 'Standard registration lost'
 $shell = New-Object -ComObject WScript.Shell
@@ -71,7 +71,7 @@ Check ([IO.File]::ReadAllText($card) -eq 'portable save fixture') 'Standard inst
 $support = Join-Path $Root 'support.zip'
 [IO.File]::Copy($Archive, $support)
 $zip = [IO.Compression.ZipFile]::Open($support, 'Update')
-try { $zip.GetEntry('Mega Man X8 Recomp/Mega Man X8 Recomp.exe').Delete() } finally { $zip.Dispose() }
+try { $zip.GetEntry('@@APP@@/@@APP@@.exe').Delete() } finally { $zip.Dispose() }
 $pin = (Get-FileHash -LiteralPath $support).Hash
 $download = Join-Path $Root 'downloaded player.exe'
 [IO.File]::WriteAllText($download, 'standalone fixture')
@@ -104,4 +104,4 @@ $reason = ''
 try { $exe = Install-Player $Archive $Digest 8 'Portable' $deep $null $default $menu } catch { $reason = $_.Exception.Message }
 if ($reason) { Check ($reason -like '*too long for Windows*') "A deep folder failed without naming its path length: $reason" }
 else { Check ([IO.File]::Exists($exe)) 'A deep folder lost its launcher' }
-Check (!(Get-ChildItem -LiteralPath $deep -Force -Filter '.x8-*')) 'A deep install left its staging folder'
+Check (!(Get-ChildItem -LiteralPath $deep -Force -Filter '.@@SHORT@@-stage-*')) 'A deep install left its staging folder'

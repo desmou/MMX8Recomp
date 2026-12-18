@@ -13,8 +13,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "release"))
+sys.path.insert(0, str(ROOT / "tests"))
 import check_release  # noqa: E402
 import package  # noqa: E402
+import shared_launcher_files as shared  # noqa: E402
 
 VERSION = "9.8.7"
 PROFILE = (ROOT / "recomplauncher.json").read_bytes()
@@ -204,7 +206,7 @@ class Rules(unittest.TestCase):
         for name in check_release.LINUX_FILES + ("recomplauncher.json",):
             self.assertIn(name, files)
         self.assertEqual(files["recomplauncher.json"][0], PROFILE.replace(b"\r\n", b"\n"))
-        launcher = (ROOT / "release/launcher_linux.sh").read_text(encoding="utf-8")
+        launcher = shared.linux()
         for name in ("Source/scripts/prepare_linux.sh", "recomplauncher.json", "icon.png"):
             self.assertIn(name.split("/")[-1], launcher)
 

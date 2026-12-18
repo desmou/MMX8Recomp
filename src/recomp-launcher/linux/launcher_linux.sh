@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Mega Man X8 Recomp for Linux: sets up the game from your own disc image and starts it.
-# The release archive holds this file as "mega-man-x8-recomp", beside the Source folder; it also runs from a source checkout
+# @@APP@@ for Linux: sets up the game from your own disc image and starts it.
+# The release archive holds this file as "@@ID@@", beside the Source folder; it also runs from a source checkout
 # as release/launcher_linux.sh.
 if [ -z "${BASH_VERSION:-}" ] || [ "${BASH_VERSINFO:-0}" -lt 4 ]; then
-  echo "mega-man-x8-recomp needs bash 4 or newer" >&2; exit 1
+  echo "@@ID@@ needs bash 4 or newer" >&2; exit 1
 fi
 set -euo pipefail
 
-app="Mega Man X8 Recomp"
-id=mega-man-x8-recomp
-serial=SLUS-20960
+app="@@APP@@"
+id=@@ID@@
+serial=@@SERIAL@@
 self="$(realpath "$0")"
 dir="$(dirname "$self")"
 if [ -f "$dir/Source/scripts/prepare_linux.sh" ]; then
@@ -23,10 +23,14 @@ fi
 translator="$source_dir/ps2-native-recomp"
 [ -d "$translator" ] || translator="$source_dir/src/ps2-native-recomp"
 
-# Player data: Data beside the launcher for a portable copy, otherwise the XDG data folder. MMX8_DATA wins over both, and
+# Player data: Data beside the launcher for a portable copy, otherwise the XDG data folder. @@ENV@@_DATA wins over both, and
 # RecompLauncher's own data folder (RECOMPLAUNCHER_DATA, its {data}) over everything.
-if [ -n "${RECOMPLAUNCHER_DATA:-}" ]; then data="$RECOMPLAUNCHER_DATA"
-elif [ -n "${MMX8_DATA:-}" ]; then data="$MMX8_DATA"
+if [ -n "${RECOMPLAUNCHER_DATA:-}" ]; then
+  data="$RECOMPLAUNCHER_DATA"
+  # Under RecompLauncher everything the game makes stays in its {data}, the downloaded graphics library too ({data}/cache,
+  # which its save backups leave out), as the Windows launcher keeps its tools there.
+  export @@ENV@@_TOOL_CACHE="$data/cache/tools"
+elif [ -n "${@@ENV@@_DATA:-}" ]; then data="$@@ENV@@_DATA"
 elif [ -d "$dir/Data" ]; then data="$dir/Data"
 else data="${XDG_DATA_HOME:-$HOME/.local/share}/$id"
 fi
@@ -35,9 +39,9 @@ usage() {
   cat << EOF
 $app for Linux
 
-  $(basename "$0") setup <disc.iso> [--portable] [--no-shortcut]
-                       check your Mega Man X8 (USA) disc image ($serial) and build the game from it
-  $(basename "$0") [play] [--fullscreen] [--scale=1-6] [--fps=off|120|180|240] [--aspect=4:3|16:9] [...]
+  $(basename "$0") setup <@@DISC_ARG@@> [--portable] [--no-shortcut]
+                       check your @@DISC@@ disc image ($serial) and build the game from it
+  $(basename "$0") [play] [--fullscreen] [--scale=1-6] [--fps=off|120|180|240] [--aspect=@@ASPECTS@@] [...]
                        start the game (the default); a setting given here is kept in keys.ini
   $(basename "$0") rebuild     build the game again from the disc image the installation kept
   $(basename "$0") verify      run the game's first 600 pictures without a window, as setup does at the end
@@ -47,7 +51,7 @@ $app for Linux
   $(basename "$0") shortcut    add the game to the applications menu ($(basename "$0") shortcut --remove takes it away)
 
 --portable keeps the game and saves in a Data folder beside this launcher. In play, F1 opens the quick menu (resolution,
-frame rate, picture look, widescreen, keys), F11 switches fullscreen, F5 and F8 quick save and load.
+@@QUICK_MENU@@), F11 switches fullscreen, F5 and F8 quick save and load.
 EOF
 }
 
@@ -66,15 +70,15 @@ runtime_id() {
 }
 installations="$data/Installations"
 region="$installations/$(runtime_id)/$serial"
-runner="build/native-mmx8/ps2run"
+runner="@@BUILD_DIR@@/ps2run"
 
-ready() { [ -f "$1/ready" ] && [ -x "$1/$runner" ] && [ -f "$1/games/mmx8/disc.iso" ]; }
+ready() { [ -f "$1/ready" ] && [ -x "$1/$runner" ] && [ -f "$1/@@GAME_DIR@@/disc.iso" ]; }
 
 # An installation an earlier launcher version built, whose disc image and recorded vector programs a new build can reuse.
 previous_installation() {
   local candidate
   for candidate in "$installations"/*/"$serial"; do
-    [ "$candidate" != "$region" ] && [ -f "$candidate/games/mmx8/disc.iso" ] && { printf '%s\n' "$candidate"; return 0; }
+    [ "$candidate" != "$region" ] && [ -f "$candidate/@@GAME_DIR@@/disc.iso" ] && { printf '%s\n' "$candidate"; return 0; }
   done
   return 1
 }
@@ -99,7 +103,7 @@ run_setup() {
 
 # RecompLauncher's setup step (recomplauncher.json's prepare): it reads the worker's own progress and wrong-input lines, so
 # they go to it unfiltered, with the whole output also in the log. Without --game (the launcher no longer has the image),
-# the build is made again from the image an installation kept.
+# a finished build is kept as it is, and otherwise the build is made again from the image an installation kept.
 managed_prepare() {
   local image= arg target code=0
   for arg in "$@"; do
@@ -108,17 +112,18 @@ managed_prepare() {
       *) echo "Linux setup: unknown option $arg. Use --prepare-content --game=PATH." >&2; return 2 ;;
     esac
   done
+  if [ -z "$image" ] && ready "$region"; then echo "progress 1 Already built"; return 0; fi
   mkdir -p "$data/logs"
   local args=()
   if [ -n "$image" ]; then
     args=(--image "$(realpath -m "$image")")
     ! ready "$region" || args+=(--built)
-  elif [ -f "$region/games/mmx8/disc.iso" ]; then
+  elif [ -f "$region/@@GAME_DIR@@/disc.iso" ]; then
     rm -f "$region/ready"; args=(--reuse "$region")
   elif target="$(previous_installation)"; then
     args=(--reuse "$target")
   else
-    echo "Linux setup: The disc image this installation kept is gone. Choose your Mega Man X8 (USA) disc image again."
+    echo "Linux setup: The disc image this installation kept is gone. Choose your @@DISC@@ disc image again."
     return 1
   fi
   bash "$source_dir/scripts/prepare_linux.sh" --build-root "$(dirname "$region")" "${args[@]}" 2>&1 | tee "$data/logs/setup.log" \
@@ -138,7 +143,8 @@ forget_previous() {
 }
 
 # The first start picks the resolution that fills the screen, and made pictures only on a screen that refreshes at one of
-# the offered rates, as the Windows launcher does; afterwards the quick menu (F1) changes them in keys.ini.
+# the offered rates, as the Windows launcher does; afterwards the quick menu (F1) changes them in keys.ini. Each step of
+# the resolution adds the height of one of the game's pictures (@@LINES@@ lines).
 first_keys() {
   local keys="$data/keys.ini" mode height=1080 width=1920 rate=60 scale fps=off lines
   [ ! -f "$keys" ] || return 0
@@ -148,11 +154,11 @@ first_keys() {
     rate="$(grep -oE '[0-9]+(\.[0-9]+)?\*' <<< "$mode" | tr -d '*' | cut -d. -f1)"
   fi
   lines=$(( height < width * 3 / 4 ? height : width * 3 / 4 ))
-  scale=$(( (lines + 447) / 448 ))
+  scale=$(( (lines + @@LINES@@ - 1) / @@LINES@@ ))
   (( scale < 1 )) && scale=1
   (( scale > 6 )) && scale=6
   for wanted in 120 180 240; do (( rate >= wanted - 5 && rate <= wanted + 5 )) && fps=$wanted; done
-  sed -e "s/^# scale = 1\$/scale = $scale/" -e "s/^# fps = off\$/fps = $fps/" "$source_dir/scripts/keys.ini" > "$keys.tmp"
+  sed -E -e "s/^(# )?scale = [0-9]+\$/scale = $scale/" -e "s/^# fps = off\$/fps = $fps/" "$source_dir/scripts/keys.ini" > "$keys.tmp"
   mv -f "$keys.tmp" "$keys"
 }
 
@@ -175,13 +181,13 @@ setting() {
   case "$name" in
     --scale) [[ "$value" =~ ^[1-6]$ ]] && set_key scale "$value" ;;
     --fps) case "$value" in off|60) set_key fps off ;; 120|180|240) set_key fps "$value" ;; *) return 1 ;; esac ;;
-    --aspect) case "$value" in 4:3) set_key widescreen off ;; 16:9) set_key widescreen on ;; *) return 1 ;; esac ;;
+    --aspect) case "$value" in 4:3) set_key widescreen off ;; 16:9) set_key widescreen on ;;@@ULTRAWIDE_CASE@@ *) return 1 ;; esac ;;
     --look) set_key look "$value" ;;
     --sharp-2d) set_key sharp_2d "$value" ;;
     --vsync) set_key vsync "$value" ;;
     --fps-counter) set_key show_fps "$value" ;;
     --stick-deadzone) [[ "$value" =~ ^[0-9]+$ ]] && set_key stick_deadzone "$value" ;;
-    --button-prompts) set_key button_prompts "$value" ;;
+    --button-prompts) set_key button_prompts "$value" ;;@@OPTION_CASES@@
     --hdr|--hdr-paper-white|--hdr-peak) echo "HDR is not available on Linux: $1 is ignored." ;;
     *) return 1 ;;
   esac
@@ -201,12 +207,12 @@ shortcut() {
   if [ -f "$dir/icon.png" ]; then mkdir -p "$icons"; cp -f "$dir/icon.png" "$icons/$id.png"; icon="Icon=$id"; fi
   local exec
   exec="$(desktop_quote "$self")"
-  [ "$data" = "${XDG_DATA_HOME:-$HOME/.local/share}/$id" ] || exec="env MMX8_DATA=$(desktop_quote "$data") $exec"
+  [ "$data" = "${XDG_DATA_HOME:-$HOME/.local/share}/$id" ] || exec="env @@ENV@@_DATA=$(desktop_quote "$data") $exec"
   cat > "$apps/$id.desktop.tmp" << EOF
 [Desktop Entry]
 Type=Application
 Name=$app
-Comment=Mega Man X8, built from your own PlayStation 2 disc
+Comment=@@TITLE@@, built from your own @@SYSTEM@@ disc
 Exec=$exec play
 ${icon}
 Terminal=false
@@ -226,7 +232,7 @@ play() {
       run_setup --reuse "$previous" || exit 1
       forget_previous
     else
-      echo "The game is not set up yet. Run: $0 setup /path/to/Mega-Man-X8.iso" >&2
+      echo "The game is not set up yet. Run: $0 setup /path/to/@@ISO_EXAMPLE@@" >&2
       exit 1
     fi
   fi
@@ -238,17 +244,20 @@ play() {
     case "$arg" in
       --fullscreen) window=--fullscreen ;;
       --window|--windowed) window=--window ;;
-      --scale=*|--fps=*|--aspect=*|--look=*|--sharp-2d=*|--vsync=*|--fps-counter=*|--stick-deadzone=*|--button-prompts=*|--hdr*=*)
+      --scale=*|--fps=*|--aspect=*|--look=*|--sharp-2d=*|--vsync=*|--fps-counter=*|--stick-deadzone=*|--button-prompts=*@@OPTION_PATTERNS@@|--hdr*=*)
         setting "$arg" || { echo "unknown setting $arg (see recomplauncher.json for the choices)" >&2; exit 2; } ;;
       *) args+=("$arg") ;;
     esac
   done
   # For tests: more ps2run arguments, separated by spaces (--frames 600 ends the run by itself).
-  read -r -a extra <<< "${MMX8_GAME_ARGS:-}"
+  read -r -a extra <<< "${@@ENV@@_GAME_ARGS:-}"
+  # The window's title, as the Windows launcher sets it; @@ENV@@_NO_AUDIO=1 plays without sound (tests).
+  export PS2_WINDOW_TITLE="@@TITLE@@"
+  [ "${@@ENV@@_NO_AUDIO:-}" != 1 ] || export SDL_AUDIODRIVER=dummy
   cd "$region"
   echo "Starting $app (log: $data/logs/play.log)"
-  exec "./$runner" --disc games/mmx8/disc.iso --game-dir games/mmx8 "$window" --quick-dir "$data" \
-    --memcard "$data/Memory Cards/mmx8.ps2" "${args[@]}" "${extra[@]}" > "$data/logs/play.log" 2>&1
+  exec "./$runner" --disc @@GAME_DIR@@/disc.iso --game-dir @@GAME_DIR@@ "$window" --quick-dir "$data" \
+    --memcard "$data/Memory Cards/@@MEMORY_CARD@@" "${args[@]}" "${extra[@]}" > "$data/logs/play.log" 2>&1
 }
 
 command="${1:-play}"
@@ -292,7 +301,7 @@ case "$command" in
   verify)
     ready "$region" || { echo "The game is not set up yet." >&2; exit 1; }
     cd "$region"
-    SDL_AUDIODRIVER=dummy "./$runner" --disc games/mmx8/disc.iso --game-dir games/mmx8 --frames 600 > "$data/logs/verify.log" 2>&1 || true
+    SDL_AUDIODRIVER=dummy "./$runner" --disc @@GAME_DIR@@/disc.iso --game-dir @@GAME_DIR@@ --frames 600 > "$data/logs/verify.log" 2>&1 || true
     if grep -q 'frame limit reached' "$data/logs/verify.log"; then echo "The game ran its first 600 pictures."
     else tail -n 15 "$data/logs/verify.log"; echo "The game did not run its first 600 pictures. The whole output is in $data/logs/verify.log" >&2; exit 1
     fi ;;
@@ -303,7 +312,7 @@ case "$command" in
     if command -v xdg-open > /dev/null; then xdg-open "$data/keys.ini" > /dev/null 2>&1 & else echo "$data/keys.ini"; fi ;;
   folders)
     echo "Game:          $region"
-    echo "Memory card:   $data/Memory Cards/mmx8.ps2"
+    echo "Memory card:   $data/Memory Cards/@@MEMORY_CARD@@"
     echo "Settings:      $data/keys.ini"
     echo "Quick saves:   $data/states"
     echo "Logs:          $data/logs" ;;

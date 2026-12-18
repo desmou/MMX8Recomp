@@ -7,6 +7,9 @@ $ErrorActionPreference = 'Stop'
 $env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"
 [AppContext]::SetSwitch('Switch.System.IO.UseLegacyPathHandling', $false)
 [AppContext]::SetSwitch('Switch.System.IO.BlockLongPaths', $false)
+# @@ENV@@_TEST_ACCOUNT, a folder, moves the registration and the Start menu shortcut aside for tests (the launcher reads it too).
+$script:RegistryKey = if ($env:@@ENV@@_TEST_ACCOUNT) { 'Software\@@APP@@ (test)' } else { 'Software\@@APP@@' }
+$script:Names = if ($env:@@ENV@@_TEST_ACCOUNT) { '.Test' } else { '' }
 
 function Get-InstallFolder([string]$Path) {
     $value = $Path.Trim()
@@ -23,9 +26,9 @@ function Get-ExistingPlayer([string]$Path, [int]$Build) {
     if ([IO.File]::Exists((Join-Path $folder 'installed.txt')) -and [IO.Path]::GetFileName($folder) -match '^[0-9]+$') {
         $folder = [IO.Path]::GetDirectoryName($folder)
     }
-    $errorText = 'Choose the folder containing your installed Mega Man X8 Recomp launcher or its numbered Standard installation.'
+    $errorText = 'Choose the folder containing your installed @@APP@@ launcher or its numbered Standard installation.'
     if (![IO.Directory]::Exists($folder)) { throw $errorText }
-    $name = 'Mega Man X8 Recomp.exe'
+    $name = '@@APP@@.exe'
     if ([IO.File]::Exists((Join-Path $folder $name)) -and
         [IO.File]::Exists((Join-Path $folder 'Source\scripts\prepare_windows.ps1'))) {
         $mode = 'Portable'
@@ -52,7 +55,7 @@ function Select-InstallFolder($Standard, $Portable, $InitialMode, $InitialFolder
     Add-Type -AssemblyName System.Windows.Forms
     [Windows.Forms.Application]::EnableVisualStyles()
     $form = [Windows.Forms.Form]::new()
-    $form.Text = 'Mega Man X8 Recomp Setup'
+    $form.Text = '@@APP@@ Setup'
     $form.Font = [Drawing.SystemFonts]::MessageBoxFont
     $form.AutoScaleMode = 'Dpi'
     $form.AutoScaleDimensions = [Drawing.SizeF]::new(96, 96)
@@ -139,7 +142,7 @@ function Select-InstallFolder($Standard, $Portable, $InitialMode, $InitialFolder
 function Get-RegisteredPlayer($Registry, $DefaultFolder) {
     $fallback = [pscustomobject]@{ Build = 0; Folder = $DefaultFolder }
     if (!$Registry) { return $fallback }
-    try { $key = $Registry.OpenSubKey('Software\Mega Man X8 Recomp') }
+    try { $key = $Registry.OpenSubKey($script:RegistryKey) }
     catch [System.Security.SecurityException] { return $fallback }
     catch [System.UnauthorizedAccessException] { return $fallback }
     if (!$key) { return $fallback }
@@ -147,7 +150,7 @@ function Get-RegisteredPlayer($Registry, $DefaultFolder) {
         $buildNumber = [int]$key.GetValue('InstalledBuild', 0)
         $folder = [string]$key.GetValue('InstallDir', $DefaultFolder)
         if ($buildNumber -le 0 -or ![IO.Path]::IsPathRooted($folder) -or
-            ![IO.File]::Exists((Join-Path $folder "$buildNumber\Mega Man X8 Recomp.exe"))) {
+            ![IO.File]::Exists((Join-Path $folder "$buildNumber\@@APP@@.exe"))) {
             return $fallback
         }
         return [pscustomobject]@{ Build = $buildNumber; Folder = $folder }
@@ -155,7 +158,7 @@ function Get-RegisteredPlayer($Registry, $DefaultFolder) {
 }
 
 function Install-Player($Archive, $Digest, [int]$Build, $Mode, $Folder, $Registry, $DefaultFolder, $StartPrograms, $SingleExe, $ReuseExisting = $false) {
-    $name = 'Mega Man X8 Recomp'
+    $name = '@@APP@@'
     $root = Get-InstallFolder $Folder
     $managed = $Mode -eq 'Managed'
     $portable = $managed -or $Mode -eq 'Portable'
@@ -183,8 +186,8 @@ function Install-Player($Archive, $Digest, [int]$Build, $Mode, $Folder, $Registr
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [void][IO.Directory]::CreateDirectory($root)
-    $lock = [IO.FileStream]::new((Join-Path $root '.mmx8-install.lock'), 'OpenOrCreate', 'ReadWrite', 'None', 1, 'DeleteOnClose')
-    $stage = Join-Path $root ('.x8-' + [IO.Path]::GetRandomFileName())
+    $lock = [IO.FileStream]::new((Join-Path $root '.@@SHORT@@-install.lock'), 'OpenOrCreate', 'ReadWrite', 'None', 1, 'DeleteOnClose')
+    $stage = Join-Path $root ('.@@SHORT@@-stage-' + [IO.Path]::GetRandomFileName())
     $undo = [Collections.Generic.List[object]]::new()
     $clean = $true
     try {
@@ -273,7 +276,7 @@ function Install-Player($Archive, $Digest, [int]$Build, $Mode, $Folder, $Registr
         $link.WorkingDirectory = $target
         $link.IconLocation = "$launcher,0"
         $link.Save()
-        $key = $Registry.CreateSubKey('Software\Mega Man X8 Recomp')
+        $key = $Registry.CreateSubKey($script:RegistryKey)
         try {
             $key.SetValue('InstallDir', $root, 'String')
             $key.SetValue('InstalledBuild', $Build, 'DWord')
@@ -288,10 +291,11 @@ if ($MyInvocation.InvocationName -ne '.') {
     try {
         if (![Environment]::Is64BitOperatingSystem) { throw 'The Windows preview requires an x64 PC.' }
         $reuseExisting = $Mode -eq 'Existing'
-        $standard = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Mega Man X8 Recomp'
+        $standard = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\@@APP@@'
+        if ($env:@@ENV@@_TEST_ACCOUNT) { $standard = Join-Path $env:@@ENV@@_TEST_ACCOUNT 'Programs\@@APP@@' }
         $documents = [Environment]::GetFolderPath('MyDocuments')
         if (!$documents) { $documents = [Environment]::GetFolderPath('UserProfile') }
-        $portableFolder = Join-Path $documents 'Mega Man X8 Recomp Portable'
+        $portableFolder = Join-Path $documents '@@APP@@ Portable'
         if ($LauncherFile -and !$Silent) { $portableFolder = [IO.Path]::GetDirectoryName($LauncherFile) }
         if (!$Silent -or $Mode -eq 'Standard') {
             $registry = [Microsoft.Win32.RegistryKey]::OpenBaseKey('CurrentUser', 'Registry64')
@@ -311,10 +315,11 @@ if ($MyInvocation.InvocationName -ne '.') {
         $registrationLock = $null
         try {
             if ($Mode -eq 'Standard') {
-                $registrationLock = [Threading.Mutex]::new($false, 'Local\MegaManX8RecompSetup')
+                $registrationLock = [Threading.Mutex]::new($false, "Local\@@NAMES@@Setup$script:Names")
                 try { [void]$registrationLock.WaitOne() } catch [Threading.AbandonedMutexException] {}
             }
-            $launcher = Install-Player $Archive $Digest $Build $Mode $Destination $registry $standard ([Environment]::GetFolderPath('Programs')) $LauncherFile $reuseExisting
+            $startPrograms = if ($env:@@ENV@@_TEST_ACCOUNT) { Join-Path $env:@@ENV@@_TEST_ACCOUNT 'Start Menu' } else { [Environment]::GetFolderPath('Programs') }
+            $launcher = Install-Player $Archive $Digest $Build $Mode $Destination $registry $standard $startPrograms $LauncherFile $reuseExisting
         } finally {
             if ($registrationLock) { $registrationLock.ReleaseMutex(); $registrationLock.Dispose() }
         }
@@ -325,8 +330,8 @@ if ($MyInvocation.InvocationName -ne '.') {
         if ($Mode -eq 'Standard' -and !$Silent) {
             # A previous standard launcher owns the Start menu window until it closes.
             try {
-                ([Threading.Mutex]::OpenExisting('Local\MegaManX8RecompLauncher')).Dispose()
-                [void][Windows.Forms.MessageBox]::Show('Setup is complete. Close the open launcher, then reopen Mega Man X8 Recomp from Start.', 'Mega Man X8 Recomp Setup')
+                ([Threading.Mutex]::OpenExisting("Local\@@NAMES@@Launcher$script:Names")).Dispose()
+                [void][Windows.Forms.MessageBox]::Show('Setup is complete. Close the open launcher, then reopen @@APP@@ from Start.', '@@APP@@ Setup')
                 exit 0
             } catch [Threading.WaitHandleCannotBeOpenedException] {}
         }
@@ -336,7 +341,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         if ($ResultFile) { [IO.File]::WriteAllText($ResultFile, $_.Exception.Message) }
         elseif (!$Silent) {
             Add-Type -AssemblyName System.Windows.Forms
-            [void][Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Mega Man X8 Recomp Setup', 'OK', 'Error')
+            [void][Windows.Forms.MessageBox]::Show($_.Exception.Message, '@@APP@@ Setup', 'OK', 'Error')
         }
         exit 1
     } finally { if ($registry) { $registry.Dispose() } }
