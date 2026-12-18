@@ -1,10 +1,11 @@
 # src/recomp-launcher is this version of the shared launcher, taken whole by scripts/update_launcher.py and not
 # edited here: change the shared launcher, then take the new version. tests/test_launcher_copy.py checks the folder.
 repository https://github.com/desmou/recomp-launcher
-commit 34a9108cf04c0b15b1b0c44a13da7408ada6c70f
+tag v1.1.0
+commit 5c7c7ec05cbb9476f012586e2988200d5a74b651
 
 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  LICENSE
-89682112cd236170814fb45f9415a218e878687892e5d00f63bd18c308308d22  README.md
+ed26192ee37a5d71743beaacc3bf3cd1c21be459e48e0ffa95cca24f2763e4e4  README.md
 6973210c0d16e0f9de71501b765f29c4f07e4780df38dd9d5242b8e0a6ef0d30  linux/launcher_linux.sh
 36914f764eb5c0ddb1c29f76ed75f515da7726952c28dce7618b39238a253b73  tests/test_profile.py
 3e95e70280a4574e0624f0ec044067ad1f2fdce628d563fb5076d4e1a8edc9c0  tests/windows_install.ps1

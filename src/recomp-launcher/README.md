@@ -1,8 +1,9 @@
 # recomp-launcher
 
 The launcher of desmou's PlayStation 2 recompilations, shared by every game that uses it: one place to fix the
-launcher, its installer, the Linux launcher and the release tools, instead of one copy per game. Mega Man X7 Recomp is
-the first game on it. Players see no difference: each game still ships its own launcher, named and drawn as before.
+launcher, its installer, the Linux launcher and the release tools, instead of one copy per game. Mega Man X7 Recomp,
+Galerians: Ash Recomp, Mega Man X8 Recomp and Contra: Shattered Soldier Recomp use it. Each game still ships its own
+launcher, named and drawn as before, with its own settings.
 
 | Folder | What |
 | --- | --- |
@@ -66,7 +67,10 @@ screenshots of the game.
 2. In each game that should have it: `python scripts/update_launcher.py ../recomp-launcher <commit or tag>`, then
    `python release/package.py --write-manifest` and the game's unit tests, and package it.
 3. A change meant to leave a game as it was should leave its package's embedded installer (`location.ps1`) and support
-   archive as they were, and every launcher page the same to the pixel; Mega Man X7 Recomp's move here was checked so.
+   archive as they were, and every launcher page the same to the pixel. Each game's move here was checked so against its
+   last release: Mega Man X7's and Galerians: Ash's pages were the same to the pixel; Mega Man X8 and Contra, from older
+   launchers, kept Home, the picture page and Build & updates to the pixel and took the newer Display, Game and Controls
+   layout (Mega Man X8's Controls settings had overlapped the device cards).
 
 A history check of a game accepts the paths where games kept their own launcher before it was shared
 (`release/install_windows.ps1`, `release/launcher_linux.sh`, `tests/windows_install.ps1`).
