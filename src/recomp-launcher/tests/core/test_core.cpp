@@ -148,17 +148,33 @@ static void ps2_standard() {
     put(root / "4/Source/scripts/prepare_windows.ps1", "worker");
     put(root / "Data/Installations/aaaaaaaaaaaaaaaa/TEST-00000/ready", "TEST-00000\n");
     put(root / "Data/Tools/portable/env.ps1", "tools");
+    // Its build folders, configured with the tools where they were.
+    const auto build = root / "Data/Installations/aaaaaaaaaaaaaaaa/TEST-00000/build";
+    for (const char* name : {"tools", "native-made"}) {
+        put(build / name / "CMakeCache.txt", "CMAKE_CXX_COMPILER:FILEPATH=Data/Tools/portable/llvm-mingw/bin/clang++.exe\n");
+        put(build / name / "CMakeFiles/rules.txt", "rules");
+        put(build / name / "build.ninja", "ninja");
+        put(build / name / "objects/game.obj", "object");
+    }
     put(account / "Roaming/Made Up Recomp/keys.ini", "scale = 3\n");
     put(root / "5/Made Up Recomp.exe", "new exe");
     put(root / "5/installed.txt", "");
     auto f = windows_facts(account, root / "5/Made Up Recomp.exe");
     auto l = decide(f);
     auto p = plan(l, f, ps2);
-    CHECK(p.steps.size() == 2);
-    CHECK(p.steps.size() == 2 && p.steps[0].kind == Step::Move && p.steps[1].kind == Step::Link);
+    CHECK(p.steps.size() == 3);
+    CHECK(p.steps.size() == 3 && p.steps[0].kind == Step::Move && p.steps[1].kind == Step::Link && p.steps[2].kind == Step::Forget);
     CHECK(p.told.size() == 1);
     run(p, l.local / "moving.journal", l.logs / "moved.log");
     CHECK(get(l.installations / "aaaaaaaaaaaaaaaa/TEST-00000/ready") == "TEST-00000\n");
+    // The build folders lost their configuration and kept their compiled files.
+    const auto moved = l.installations / "aaaaaaaaaaaaaaaa/TEST-00000/build";
+    for (const char* name : {"tools", "native-made"}) {
+        CHECK(!fs::exists(moved / name / "CMakeCache.txt") && !fs::exists(moved / name / "CMakeFiles"));
+        CHECK(!fs::exists(moved / name / "build.ninja"));
+        CHECK(get(moved / name / "objects/game.obj") == "object");
+    }
+    CHECK(get(l.logs / "moved.log").find("forgot the build configuration in ") != std::string::npos);
     CHECK(get(l.tools / "portable/env.ps1") == "tools");
     CHECK(system::is_link(root / "Data"));
     // The kept launcher still finds its build through the link.
@@ -270,14 +286,17 @@ static void linux_moves() {
     put(home / ".local/share/Made Up Recomp/saves/backup.bin", "save");
     put(home / ".local/share/Made Up Recomp/launcher.ini", "disc=/discs/game.cue\n");
     put(home / ".cache/made-up-recomp/libraries-0000/lib.a", "lib");
+    put(home / ".local/share/made-up-recomp/Installations/aaaaaaaaaaaaaaaa/TEST-00000/build/native-made/CMakeCache.txt",
+        "WGPU_DIR:PATH=.cache/made-up-recomp/libraries-0000\n");
     put(home / ".local/bin/made-up-recomp", "elf");
     auto f = linux_facts(home, home / ".local/bin/made-up-recomp");
     f.windows = false;
     auto l = decide(f);
     auto p = plan(l, f, saturn);
-    CHECK(p.steps.size() == 3);
+    CHECK(p.steps.size() == 4 && p.steps[3].kind == Step::Forget);
     run(p, l.local / "moving.journal", l.logs / "moved.log");
     CHECK(get(home / ".local/share/made-up-recomp/saves/backup.bin") == "save");
+    CHECK(!fs::exists(home / ".local/share/made-up-recomp/Installations/aaaaaaaaaaaaaaaa/TEST-00000/build/native-made/CMakeCache.txt"));
     CHECK(system::is_link(home / ".local/share/Made Up Recomp"));
     CHECK(get(home / ".local/share/made-up-recomp/Tools/libraries-0000/lib.a") == "lib");
     CHECK(!fs::exists(home / ".cache/made-up-recomp"));

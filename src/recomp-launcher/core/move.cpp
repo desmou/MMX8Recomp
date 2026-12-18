@@ -160,17 +160,40 @@ struct Mover {
         if (!out.flush()) throw Busy(path);
         note("wrote " + text(path));
     }
+    // A build folder records where its compiler and libraries were. When they move, CMake throws its whole cache away at
+    // the next configure, with the settings given beside the new compiler (a game's own -D values among them); without
+    // its configuration, the folder is configured afresh with all of them. As the runtime's configure.sh forgets one.
+    void forget(const fs::path& installations) {
+        std::error_code ec;
+        if (!fs::is_directory(installations, ec)) return;
+        std::vector<fs::path> configured;
+        fs::recursive_directory_iterator it(installations, fs::directory_options::skip_permission_denied, ec), end;
+        for (; !ec && it != end; it.increment(ec)) {
+            if (!it->is_directory(ec) || it->is_symlink(ec)) { it.disable_recursion_pending(); continue; }
+            if (it->path().filename() == "CMakeFiles" || it.depth() >= 3) it.disable_recursion_pending();
+            if (fs::is_regular_file(it->path() / "CMakeCache.txt", ec)) {
+                configured.push_back(it->path());
+                it.disable_recursion_pending();
+            }
+        }
+        for (const auto& dir : configured) {
+            for (const char* name : {"CMakeFiles", "CMakeCache.txt", "build.ninja", "cmake_install.cmake", ".port-config", ".pack-config"})
+                fs::remove_all(dir / name, ec);
+            note("forgot the build configuration in " + text(dir));
+        }
+    }
     void run(const Step& s) {
         switch (s.kind) {
         case Step::Move: move(s.from, s.to); break;
         case Step::Link: link(s.from, s.to); break;
         case Step::Retire: retire(s.from); break;
         case Step::Write: write(s.to, s.text); break;
+        case Step::Forget: forget(s.from); break;
         }
     }
 };
 
-const char* const kinds[] = {"move", "link", "retire", "write"};
+const char* const kinds[] = {"move", "link", "retire", "write", "forget"};
 std::string escaped(const std::string& value) {
     std::string out;
     for (char c : value) {
@@ -225,7 +248,7 @@ Journal read_journal(const fs::path& path) {
         if (f.size() == 5 && f[0] == "step") {
             Step s{Step::Move, utf8(unescaped(f[2])), utf8(unescaped(f[3])), unescaped(f[4])};
             bool known = false;
-            for (int k = 0; k < 4; ++k)
+            for (int k = 0; k < 5; ++k)
                 if (f[1] == kinds[k]) { s.kind = static_cast<Step::Kind>(k); known = true; }
             if (!known) return {};
             j.steps.push_back(s);
@@ -287,6 +310,7 @@ Plan plan(const Layout& l, const Facts& f, const PlayerFiles& files) {
         if (!l.chosen_folder && present(old) && fs::is_directory(old, ec)) {
             add(Step::Move, old, l.local);
             add(Step::Link, old, l.local);
+            add(Step::Forget, l.installations, {});
             p.told.push_back("The game's build and its tools moved from " + text(old) + " to " + text(l.local) + ".");
         }
     }
@@ -312,7 +336,10 @@ Plan plan(const Layout& l, const Facts& f, const PlayerFiles& files) {
         }
         // PlayStation 2 on Linux, before v2: the tool cache.
         const auto cache = f.cache_home / utf8(f.id);
-        if (present(cache) && fs::is_directory(cache, ec)) add(Step::Move, cache, l.tools);
+        if (present(cache) && fs::is_directory(cache, ec)) {
+            add(Step::Move, cache, l.tools);
+            add(Step::Forget, l.installations, {});
+        }
     }
     if (l.mode == Mode::Portable && f.test_data.empty()) {
         // PlayStation 2, before v2: the launcher's unpacked files beside it, and the update settings in Data.

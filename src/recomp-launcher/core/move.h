@@ -14,6 +14,8 @@ struct Step {
         Link,    // at `from`, a link to the folder `to` (Windows: a junction; Linux: a symbolic link)
         Retire,  // `from` is renamed .old-<name>, then removed
         Write,   // `to` is written with `text`, if it does not exist
+        Forget,  // below `from`, each build folder's CMake configuration goes (its compiled files stay): the next build
+                 // configures it again where its tools now are
     };
     Kind kind;
     fs::path from, to;
