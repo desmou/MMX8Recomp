@@ -40,6 +40,16 @@ REPOSITORY = GAME["repository"]
 SERIAL = GAME["serial"]
 TRANSLATOR = "ps2-native-recomp"
 VENDORED = "src/" + TRANSLATOR
+CONSOLE = recomp_profile.console(GAME)
+# A console whose game is built from a source ZIP the game's own script makes (release/source_bundle.py: its frameworks
+# and its title's files), not from a copy of the translator: the build's folder name is that ZIP's digest.
+BUNDLE = CONSOLE["source"] == "bundle"
+# A console whose game is built from the repository's own files as committed (Saturn): the folders and files the profile
+# carries go to the player whole; the build's folder name is made from the setup workers and the profile's build_sources.
+TREE = CONSOLE["source"] == "tree"
+# What a tree console's carried files may never be: a disc or what is read from one, saves, states, archives, programs.
+TREE_REFUSED = {".cue", ".bin", ".iso", ".chd", ".img", ".ccd", ".mds", ".mdf", ".sav", ".bkr", ".srm", ".state", ".zip",
+                ".7z", ".rar", ".exe", ".dll", ".o", ".obj", ".a"}
 # The shared launcher, a copy of one commit of desmou/recomp-launcher (scripts/update_launcher.py).
 LAUNCHER_VENDOR = recomp_profile.VENDOR
 MODES = {"100644": 0o644, "100755": 0o755}
@@ -48,12 +58,13 @@ MODES = {"100644": 0o644, "100755": 0o755}
 # packager writes game.h, game_settings.h, game_commands.h and channel.h beside them.
 LAUNCHER = ("LauncherWin.cpp", "LauncherView.cpp", "LauncherView.h", "WindowsBundle.cpp", "WindowsBundle.h",
             "WindowsInstall.cpp", "WindowsInstall.h", "WindowsUpdates.cpp", "WindowsUpdates.h")
-CORE = ("build", "command", "disc", "layout", "move", "settings", "zip")
-CORE_FILES = tuple(f"{name}.{kind}" for name in CORE for kind in ("cpp", "h")) + ("system_windows.cpp",)
+CORE = ("build", "command", "disc", "layout", "move", "settings", "toml", "zip")
+# (game_discs.h reads the generated game_commands.h: only the launchers include it)
+CORE_FILES = tuple(f"{name}.{kind}" for name in CORE for kind in ("cpp", "h")) + ("game_discs.h", "system_windows.cpp")
 # The Linux program's own sources (linux/), on the same core; the packager writes game_linux.h, game_settings.h,
 # game_commands.h, channel.h and linux_assets.h beside them.
 LINUX_SOURCES = ("LauncherLinux.cpp", "LinuxView.cpp", "LinuxView.h", "LinuxBundle.cpp", "LinuxBundle.h")
-LINUX_CORE_FILES = tuple(f"{name}.{kind}" for name in CORE for kind in ("cpp", "h")) + ("system_posix.cpp",)
+LINUX_CORE_FILES = tuple(f"{name}.{kind}" for name in CORE for kind in ("cpp", "h")) + ("game_discs.h", "system_posix.cpp")
 # What the Linux program is made with: the Linux build-tool pack (its system root, SDL 3, clang's files for Linux), Dear
 # ImGui and the Inter typeface, each pinned by its SHA-256.
 LINUX_PACK = ("https://github.com/TechnicallyComputers/retcomm-toolchains/releases/download/v1.0.14/cmake-clang-v1-linux-x64.zip",
@@ -277,6 +288,36 @@ CONTROLS_MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 """
 
 
+# Resource 1, which Windows applies to the whole launcher, for a console whose launchers were made with it
+# (windows_manifest "window"): their controls are Common Controls 6's, the DPI awareness and the UTF-8 code page are
+# declared. A console's "dialog" launchers have none: their window keeps the controls it was made with.
+WINDOW_MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="{name}.Launcher" version="1.0.0.0" processorArchitecture="amd64"/>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security>
+  </trustInfo>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+  <dependency><dependentAssembly>
+    <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+                      processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+  </dependentAssembly></dependency>
+</assembly>
+"""
+
+
+def window_manifest():
+    """The launcher's resource 1, or None (the console's windows_manifest); named after the game's repository."""
+    if CONSOLE["windows_manifest"] != "window":
+        return None
+    return WINDOW_MANIFEST.format(name=REPOSITORY.rsplit("/", 1)[1])
+
+
 def release_version(source):
     match = re.fullmatch(r"([1-9][0-9]{0,8}) ([0-9]+\.[0-9]+\.[0-9]+)\n?", source["release/version.txt"].decode())
     if not match:
@@ -284,8 +325,138 @@ def release_version(source):
     return int(match[1]), match[2]
 
 
-def runtime_files(source, icon):
+_bundle = None
+
+
+def bundle_module():
+    """The game's release/source_bundle.py (the profile's source_bundle), which makes source.zip: collect() and
+    write_zip(entries, path), with FRAMEWORKS, dirty(repo), title_dirty(), built(path), REFUSED_SUFFIXES and
+    REFUSED_PARTS."""
+    global _bundle
+    if _bundle is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("source_bundle", ROOT / GAME["source_bundle"])
+        _bundle = importlib.util.module_from_spec(spec)
+        sys.modules["source_bundle"] = _bundle
+        spec.loader.exec_module(_bundle)
+    return _bundle
+
+
+def check_bundle(zip_path, entries, bundle):
+    """source.zip lists every file with its digest, and holds only what the game's source_bundle allows."""
+    with zipfile.ZipFile(zip_path) as z:
+        names = sorted(n for n in z.namelist() if n != "SOURCE_MANIFEST.txt")
+        listed = {}
+        for line in z.read("SOURCE_MANIFEST.txt").decode("utf-8").splitlines():
+            if line and not line.startswith("#"):
+                digest, name = line.split("  ", 1)
+                listed[name] = digest
+        if names != sorted(listed) or names != sorted(rel for rel, _ in entries):
+            raise ValueError("The source ZIP and its manifest list different files")
+        for name in names:
+            if sha(z.read(name)) != listed[name]:
+                raise ValueError(f"{name} in the source ZIP does not match its manifest")
+            parts = name.split("/")
+            if parts[0] not in bundle.FRAMEWORKS:
+                suffix = os.path.splitext(name)[1].lower()
+                if (suffix in bundle.REFUSED_SUFFIXES or bundle.REFUSED_PARTS.intersection(parts[:-1])
+                        or not bundle.built(name)):
+                    raise ValueError(f"Refused file in the source ZIP: {name}")
+
+
+def source_zip(work):
+    """The game's source.zip, made by its source_bundle from the files of its title and its frameworks."""
+    bundle = bundle_module()
+    entries = bundle.collect()
+    target = Path(work) / "source.zip"
+    bundle.write_zip(entries, target)
+    check_bundle(target, entries, bundle)
+    return target.read_bytes()
+
+
+def committed_source(root, worktree=False):
+    """For a bundle console: the committed files of the title outside its frameworks, with its whole tree (frameworks
+    included) as committed; or (worktree) the files Git tracks as they are on disk. (Its public files are what
+    source_bundle takes, so it keeps no list of them.) For a tree console the same, with nothing left uncommitted, and
+    its files' bytes as Git keeps them (a file Git leaves as it is, CRLF included)."""
+    if worktree:
+        listing = subprocess.check_output(["git", "-C", root, "ls-files", "-sz"])
+        source = {}
+        for record in listing.split(b"\0"):
+            if record:
+                meta, raw_name = record.split(b"\t", 1)
+                if meta.split()[0].decode() in MODES:
+                    name = os.fsdecode(raw_name)
+                    if (Path(root) / name).is_file():
+                        data = (Path(root) / name).read_bytes()
+                        source[name] = data if TREE else data.replace(b"\r\n", b"\n")
+        return source
+    if TREE:
+        changes = [line for line in subprocess.check_output(["git", "-C", root, "status", "--porcelain", "--untracked-files=no"],
+                                                            text=True).splitlines() if line]
+    else:
+        bundle = bundle_module()
+        changes = list(bundle.title_dirty()) + [f"{fw}: {line}" for fw in bundle.FRAMEWORKS
+                                                             for line in bundle.dirty(root / fw)]
+    if changes:
+        raise ValueError("Commit the changes before packaging:\n  " + "\n  ".join(changes[:20]))
+    listing = subprocess.check_output(["git", "-C", root, "ls-tree", "-rz", "--full-tree", "HEAD"])
+    source = {}
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        meta, raw_name = record.split(b"\t", 1)
+        mode, kind, oid = meta.decode().split()
+        if kind == "blob" and mode in MODES:
+            source[os.fsdecode(raw_name)] = oid
+    blobs = subprocess.run(["git", "-C", root, "cat-file", "--batch"], input="".join(f"{oid}\n" for oid in source.values()).encode(),
+                           capture_output=True, check=True).stdout
+    at = 0
+    for name in source:
+        header_end = blobs.index(b"\n", at)
+        size = int(blobs[at:header_end].split()[2])
+        source[name] = blobs[header_end + 1:header_end + 1 + size]
+        at = header_end + 1 + size + 1
+    return source
+
+
+def game_source(root, worktree=False):
+    """The reviewed source the packager reads: the listed public files (approved_source) or, for a bundle or tree
+    console, the committed ones (committed_source)."""
+    return committed_source(root, worktree) if BUNDLE or TREE else approved_source(root, worktree)
+
+
+def tree_carried(name):
+    """Whether a tree console's launcher carries a file of the repository (the profile's carried)."""
+    carried = GAME["carried"]
+    return ((name in carried.get("files", []) or name.startswith(tuple(carried["folders"])))
+            and not name.startswith(tuple(carried.get("left_out", []))))
+
+
+def tree_files(source):
+    """A tree console's carried files, each checked: a plain name, no disc or save or program, at most 2 MiB."""
+    files = {}
+    for name in sorted(source):
+        if not tree_carried(name):
+            continue
+        path = PurePosixPath(name)
+        if not re.fullmatch(r"[A-Za-z0-9._/+-]+", name) or ".." in path.parts or path.suffix.lower() in TREE_REFUSED:
+            raise ValueError(f"Not a file for a launcher: {name}")
+        if len(source[name]) > 2 << 20:
+            raise ValueError(f"Too large for a source file: {name}")
+        files[name] = source[name]
+    for needed in (*SCRIPTS, *LINUX_SCRIPTS, *GAME["build_sources"]):
+        if not any(n == needed or n.startswith(needed + "/") for n in files):
+            raise ValueError(f"Missing from the carried files (is it tracked by git, and carried?): {needed}")
+    return files
+
+
+def runtime_files(source, icon, bundle_zip=None):
     """Everything the game's build is made from, by its path under Source."""
+    if BUNDLE:  # (the source ZIP, which holds the scripts too, and the files the console's launcher starts from)
+        return {"source.zip": bundle_zip, **{target: source[name] for target, name in CONSOLE["support_files"].items()}}
+    if TREE:  # (the carried files as they are: the game program's own icon is among them)
+        return tree_files(source)
     files = {TRANSLATOR + name[len(VENDORED):]: data for name, data in source.items() if name.startswith(VENDORED + "/")}
     for name in ("CMakeLists.txt", "LICENSE", "scripts/port.sh", "scripts/setup.sh", "scripts/portable.ps1", "host/main.cpp"):
         if f"{TRANSLATOR}/{name}" not in files:
@@ -298,6 +469,11 @@ def runtime_files(source, icon):
 
 
 def runtime_revision(files):
+    if BUNDLE:
+        return sha(files["source.zip"])
+    if TREE:  # (what a build is made from: with any of it changed, the launcher builds the game again)
+        inputs = (*SCRIPTS, *LINUX_SCRIPTS, *GAME["build_sources"])
+        files = {n: d for n, d in files.items() if any(n == i or n.startswith(i + "/") for i in inputs)}
     digest = hashlib.sha256()
     for name in sorted(files):
         digest.update(name.encode() + b"\0" + hashlib.sha256(files[name]).digest())
@@ -307,7 +483,9 @@ def runtime_revision(files):
 def player_documents(source, version):
     """What the release archives carry for players to read: the guide, notices, license and release notes, and the
     documents the game's profile adds (documents)."""
-    names = ("README.md", *GAME.get("documents", []), "THIRD_PARTY.md", "LICENSE", f"release/notes-{version}.md")
+    # (a tree console's notices are among its documents, under the name its repository gives them)
+    names = ("README.md", *GAME.get("documents", []), *(() if TREE else ("THIRD_PARTY.md",)), "LICENSE",
+             f"release/notes-{version}.md")
     return {name: source[name] for name in names}
 
 
@@ -315,7 +493,8 @@ def done_paths(revision):
     # RecompLauncher has one list for every system, so it names only what both launchers leave: the marker each writes
     # last, after the game's test run, and the disc image the next build is made from.
     region = "{data}/Installations/" + revision[:16] + "/" + SERIAL + "/"
-    return [region + name for name in ("ready", GAME["game_dir"] + "/disc.iso")]
+    kept = recomp_profile._template_text(CONSOLE["done_kept"], GAME, "done_kept")
+    return [region + name for name in ("ready", kept) if name]  # (a game that reads its disc while it runs keeps none)
 
 
 def check_profile(profile, revision):
@@ -437,21 +616,23 @@ def write_archive(target, prefix, files):
                 raise ValueError(f"Archive verification failed: {name}")
 
 
-def support_payload(source, version, icon):
+def support_payload(source, version, icon, bundle_zip=None):
     """The files the launcher unpacks into its own folder (Source/<16 digits> of its data, docs/V2.md): the build's
     source and the player's documents, and the notices of the code linked into the launcher under Notices."""
-    runtime = runtime_files(source, icon)
+    runtime = runtime_files(source, icon, bundle_zip)
     payload = dict(runtime)
+    if BUNDLE:  # (the Windows setup worker beside it, as the Linux archive carries the Linux one)
+        payload.update({name: source[name] for name in SCRIPTS})
     payload.update(player_documents(source, version))
     payload.update({"Notices/" + Path(name).name: data for name, data in source.items()
                     if name.startswith("release/notices/")})
     return payload, runtime_revision(runtime)
 
 
-def linux_payload(source, version, icon):
+def linux_payload(source, version, icon, bundle_zip=None):
     """The files the Linux program carries and unpacks into its own folder: the build's source, the Linux setup worker
     and the player's documents (linux_program adds the notices of the code linked into it)."""
-    payload = dict(runtime_files(source, icon))
+    payload = dict(runtime_files(source, icon, bundle_zip))
     payload.update({name: source[name] for name in LINUX_SCRIPTS})
     payload.update(player_documents(source, version))
     return payload
@@ -532,6 +713,13 @@ def linux_carried(program):
     return program[len(program) - 16 - size:-16]
 
 
+def linux_carried_names():
+    """What the Linux program's support files must hold: its worker, the build's source and the guide."""
+    if BUNDLE:  # (the source ZIP, which holds the game's scripts, and the Linux worker beside it)
+        return (*LINUX_SCRIPTS, "source.zip", *CONSOLE["support_files"], "README.md", "Notices/linux-launcher.txt")
+    return (*LINUX_SCRIPTS, *SCRIPTS, "README.md", "Notices/linux-launcher.txt")
+
+
 def check_linux_launcher(program):
     """A Linux launcher: a 64-bit x86 Linux program for glibc 2.35 or older, carrying its support ZIP with the setup worker."""
     if program[:4] != b"\x7fELF" or program[4] != 2 or struct.unpack_from("<H", program, 18)[0] != 0x3E:
@@ -549,7 +737,7 @@ def check_linux_launcher(program):
                 raise ValueError("its support files are damaged")
     except zipfile.BadZipFile as exc:
         raise ValueError(f"its support files are not a ZIP ({exc})") from exc
-    missing = [name for name in (*LINUX_SCRIPTS, *SCRIPTS, "README.md", "Notices/linux-launcher.txt") if name not in names]
+    missing = [name for name in linux_carried_names() if name not in names]
     if missing:
         raise ValueError(f"its support files lack {missing[:3]}")
 
@@ -682,13 +870,13 @@ def linux_program(work, cxx, cache, profile, shared, payload, build, version, ru
     return program, notices
 
 
-def linux_launcher(source, work, cxx, cache, build, version, icon):
+def linux_launcher(source, work, cxx, cache, build, version, icon, bundle_zip=None):
     """This game's Linux program, and the notices of what is linked into it."""
     shared = {f"{folder}/{name}": source[f"{LAUNCHER_VENDOR}/{folder}/{name}"]
               for folder, names in (("linux", LINUX_SOURCES), ("core", LINUX_CORE_FILES)) for name in names}
-    payload = linux_payload(source, version, icon)
+    payload = linux_payload(source, version, icon, bundle_zip)
     program, notices = linux_program(work, cxx, cache, GAME, shared, payload, build, version,
-                                     runtime_revision(runtime_files(source, icon))[:16], launcher_icon.png(256))
+                                     runtime_revision(runtime_files(source, icon, bundle_zip))[:16], launcher_icon.png(256))
     check_linux_launcher(program)
     return program, notices
 
@@ -725,7 +913,7 @@ def write_tarball(target, prefix, files):
                 raise ValueError(f"Archive verification failed: {name}")
 
 
-def windows_launcher(source, work, compiler, build, version, feed, key, cache, artwork=None):
+def windows_launcher(source, work, compiler, build, version, feed, key, cache, artwork=None, bundle_zip=None):
     cc = compiler or shutil.which("x86_64-w64-mingw32-clang++")
     if not cc:
         raise ValueError("Supply --windows-cxx with the x64 LLVM-MinGW compiler, or use --fetch-windows-tools")
@@ -738,7 +926,7 @@ def windows_launcher(source, work, compiler, build, version, feed, key, cache, a
     (work / "game_settings.h").write_bytes(recomp_profile.settings_header(GAME))
     (work / "game_commands.h").write_bytes(recomp_profile.commands_header(GAME))
     (icon_file, icon_images), images = artwork if artwork is not None else launcher_art(None)
-    payload, revision = support_payload(source, version, icon_file)
+    payload, revision = support_payload(source, version, icon_file, bundle_zip)
     # The updater: WinSparkle.dll with the unpacked files, its notices with the others, and its header and import library
     # in the work folder for the compiler.
     payload.update(update_tools.windows_files(cache, work))
@@ -753,7 +941,11 @@ def windows_launcher(source, work, compiler, build, version, feed, key, cache, a
     # Resource 3 (a manifest Windows does not apply by itself): the installation dialog activates it for its own controls,
     # so they have the system's look, while the launcher's window keeps the controls it was made with.
     (work / "controls.manifest").write_text(CONTROLS_MANIFEST, encoding="ascii")
-    (work / "bundle.rc").write_text('1 ICON "launcher.ico"\n3 24 "controls.manifest"\n201 RCDATA "support.zip"\n'
+    window = window_manifest()
+    if window:
+        (work / "launcher.manifest").write_text(window, encoding="utf-8", newline="\n")
+    (work / "bundle.rc").write_text('1 ICON "launcher.ico"\n' + ('1 24 "launcher.manifest"\n' if window else '') +
+                                    '3 24 "controls.manifest"\n201 RCDATA "support.zip"\n'
                                     '203 RCDATA "update.json"\n' +
                                     ''.join(f'{rid} RCDATA "{name}"\n' for rid, (name, _) in images.items()),
                                     encoding="ascii")
@@ -827,7 +1019,7 @@ def main():
                         help="obtain the pinned Windows-hosted LLVM-MinGW before packaging")
     parser.add_argument("--tool-cache", type=Path,
                         default=Path(os.environ.get(GAME["env"] + "_PACKAGE_TOOLS",
-                                                    Path.home() / ".cache" / GAME["id"] / "package-tools")))
+                                                    Path.home() / ".cache" / recomp_profile.maintainer_folder(GAME) / "package-tools")))
     parser.add_argument("--update-tools", type=Path, default=update_tools.cache_dir(),
                         help="where the pinned WinSparkle SDK is kept (fetched on first use)")
     parser.add_argument("--feed-url", help="testing: the update feed the launcher reads, in place of the project's")
@@ -849,6 +1041,21 @@ def main():
     if args.import_translator:
         print(f"{import_translator(ROOT, args.import_translator.resolve())} files in {VENDORED}")
         return
+    if args.write_manifest and TREE:
+        # (a tree console keeps no list of public files: it carries what the profile names; only the build's folder name)
+        revision = runtime_revision(runtime_files(committed_source(ROOT, worktree=True), None))
+        if sync_profile(ROOT / "recomplauncher.json", revision):
+            print("Updated recomplauncher.json for installation " + revision[:16])
+        print("recomplauncher.json names installation " + revision[:16])
+        return
+    if args.write_manifest and BUNDLE:
+        # (a bundle console keeps no list of public files: its source_bundle decides them; only the build's folder name)
+        with tempfile.TemporaryDirectory() as tmp:
+            revision = sha(source_zip(tmp))
+        if sync_profile(ROOT / "recomplauncher.json", revision):
+            print("Updated recomplauncher.json for installation " + revision[:16])
+        print("recomplauncher.json names installation " + revision[:16])
+        return
     if args.write_manifest:
         write_manifest(ROOT)
         files = runtime_files(approved_source(ROOT, worktree=True), launcher_art(None)[0][0])
@@ -856,13 +1063,24 @@ def main():
             print("Updated recomplauncher.json for runtime " + runtime_revision(files)[:16])
         print(f"{write_manifest(ROOT)} files in {MANIFEST}")
         return
-    source = approved_source(ROOT)
+    source = committed_source(ROOT) if BUNDLE or TREE else approved_source(ROOT)
     check_running(source)
-    version = sha(source[MANIFEST])[:16]
+    bundle_zip = None
+    if BUNDLE:
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle_zip = source_zip(tmp)
+        # (the committed files the packager reads, and the source the game is built from)
+        version = sha("".join(f"{name} {sha(data)}\n" for name, data in sorted(source.items())).encode() + bundle_zip)[:16]
+    elif TREE:  # (the committed files the packager reads, which hold the build's source)
+        version = sha("".join(f"{name} {sha(data)}\n" for name, data in sorted(source.items())).encode())[:16]
+    else:
+        version = sha(source[MANIFEST])[:16]
     build, display = release_version(source)
+    if TREE and source.get("VERSION", b"").decode("ascii", "replace").strip() != display:
+        raise ValueError(f"VERSION and release/version.txt name different versions (release/version.txt: {display})")
     artwork = launcher_art(args.launcher_art) if args.launcher_art else None
     icon = (artwork or launcher_art(None))[0][0]
-    payload, revision = support_payload(source, display, icon)
+    payload, revision = support_payload(source, display, icon, bundle_zip)
     check_profile(json.loads(source["recomplauncher.json"]), revision)
     if artwork:
         (ico, _), images = artwork
@@ -894,7 +1112,7 @@ def main():
             # LLVM-MinGW selects the target from the invoked name.
             compiler = args.windows_cxx.absolute() if args.windows_cxx else None
             update_tools.sdk(args.update_tools, update_tools.WIN_SDK, download=True)
-            binary = windows_launcher(source, work, compiler, build, display, feed, key, args.update_tools, artwork)
+            binary = windows_launcher(source, work, compiler, build, display, feed, key, args.update_tools, artwork, bundle_zip)
             (result / WINDOWS_EXE).write_bytes(binary)
             catalog_zip = package_names(display)["windows-x64"]
             write_archive(result / catalog_zip, "", {WINDOWS_EXE: binary, "recomplauncher.json": source["recomplauncher.json"]})
@@ -903,7 +1121,7 @@ def main():
         linux_work = work / "linux-build"
         linux_work.mkdir()
         program, notices = linux_launcher(source, linux_work, linux_compiler(args.linux_cxx, args.windows_cxx, args.tool_cache), args.tool_cache,
-                                          build, display, icon)
+                                          build, display, icon, bundle_zip)
         write_tarball(result / linux_tar, LINUX_DIR, linux_files(source, display, program, notices))
         written.append(linux_tar)
         (result / "SHA256SUMS").write_bytes(

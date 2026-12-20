@@ -1033,6 +1033,15 @@ void write_global(std::uint32_t off, std::uint32_t value) {
 void reset() {
     kernel::register_job(kernel::kJobSpuTick, [](const kernel::Job &) { tick(); });
     std::fill(g_ram.begin(), g_ram.end(), 0);
+    // Sound memory as the BIOS leaves it (PCSX2 SPU2::InternalReset does the same): silent one-block loops (header
+    // 0x0707: loop start, end and repeat) at 0x2800, where libsd parks every voice, and at 0xE870, a loop the boot
+    // leaves behind. A voice keeps reading after key-off; when a game clears the block at 0x2800, the voices parked
+    // there run on through memory until the loop at 0xE870 holds them. Without it they run into whatever lies above:
+    // Mega Man X7 clears 0x2000-0x47FF after its opening film, and core 0's voice 0 then reached the music's stream
+    // buffer at 0x10000, looped there four times faster than the music voice and tripped the refill interrupts at
+    // 0x10000 and 0x11000, so the music skipped ahead (it played about four times too fast).
+    std::fill_n(g_ram.begin() + 0x2800, 8, std::uint16_t{0x0707});
+    std::fill_n(g_ram.begin() + 0xE870, 8, std::uint16_t{0x0707});
     for (Core &k : g_cores) k = Core{};
     std::memset(g_block_end, 0, sizeof g_block_end);
     g_spdif_out = g_spdif_mode = g_spdif_media = 0;

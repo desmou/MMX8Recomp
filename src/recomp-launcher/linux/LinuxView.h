@@ -10,9 +10,11 @@ struct SDL_Window;
 
 namespace linux_view {
 // In the Windows view's order: a setting's page in the settings table is this number.
-enum class Page { Home, Display, Picture, Game, Controls, Build };
+enum class Page { Home, Gameplay, Controls, Display, Graphics, Audio, Interface, Accessibility, Build };
 // The Controls page draws two device cards from y 132 to here; its settings start below them.
 inline constexpr int device_cards_bottom = 236;
+// Where the top of the Controls page ends: below the device cards, or below a game's table of its console's buttons.
+int controls_bottom();
 
 struct State {
     bool installed = false;  // a build of this version or an earlier one is there

@@ -17,7 +17,7 @@ enum class Command {
     change_keys,   // the main menu's entry that opens the keys page (the menu switches page by itself)
     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
     key_defaults,  // keys page: put back the default keys (asked once, like Quit)
-    aspect,        // the picture shape, 4:3, 16:9 or ultrawide (switched while the game runs)
+    aspect,        // the aspect ratio, 4:3, 16:9 or ultrawide (switched while the game runs)
     motion_blur,   // motion blur on or off (switched while the game runs)
     free_camera,   // the right stick's free camera on or off
     vsync,         // how pictures wait for the screen: fast, on, off
@@ -37,7 +37,7 @@ struct Values {
     bool scale_locked = false;  // PS2_SCALE is set: keys.ini does not count
     bool half_height = false;   // the game shows half-height pictures (224 lines): each step of the resolution adds 224 lines, not 448
     int fps = 0;            // the rate shown: 0 the game's own, else 120, 180, 240 (pictures made between the game's)
-    bool widescreen = false;  // the picture shape: 16:9 (or ultrawide), else 4:3
+    bool widescreen = false;  // the aspect ratio: 16:9 (or ultrawide), else 4:3
     bool ultrawide = false;   // ... ultrawide: the window's own shape, up to 32:9
     bool motion_blur = true;  // a game's own blur, and fields blended with the one before
     bool free_camera = true;  // the right stick turns the game's camera (where its build hooks it)

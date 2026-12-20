@@ -148,17 +148,17 @@ std::string entry_text(int i, const Values &v, bool quit_armed) {
     case Command::resume: return "Resume";
     case Command::save: return "Quick save";
     case Command::load: return "Quick load";
-    case Command::look: return "Picture look:  < " + v.look + " >";
+    case Command::look: return "Scaling filter:  < " + v.look + " >";
     case Command::scale: {
         static const char *const kLabels[] = {"1x (480p)", "2x (720p)", "3x (1080p)", "4x (1440p)", "5x (4K)", "6x (4K, extra smooth)"};
         // a game that draws 224 lines a picture (half of an interlaced TV picture) has half the lines at each step
         static const char *const kHalfLabels[] = {"1x (240p, the console's)", "2x (480p)", "3x (672 lines)", "4x (720p)", "5x (1080p)", "6x (1344 lines)"};
         const char *label = (v.half_height ? kHalfLabels : kLabels)[std::clamp(v.scale_next, 1, 6) - 1];
-        return std::string("Resolution:  < ") + label + " >";
+        return std::string("Internal resolution:  < ") + label + " >";
     }
     case Command::fps: return std::string("Frame rate:  < ") + (v.fps > 0 ? std::to_string(v.fps) + " (made between the game's)" : std::string("the game's own")) + " >";
     case Command::aspect:
-        return std::string("Picture shape:  < ") + (!v.widescreen ? "4:3 (the console's)" : v.ultrawide ? "ultrawide (fills the window)" : "16:9 (widescreen)") + " >";
+        return std::string("Aspect ratio:  < ") + (!v.widescreen ? "original (4:3)" : v.ultrawide ? "ultrawide (fills the window)" : "widescreen (16:9)") + " >";
     case Command::motion_blur: return std::string("Motion blur:  < ") + (v.motion_blur ? "on (the game's)" : "off (sharp motion)") + " >";
     case Command::free_camera: return std::string("Free camera (experimental):  < ") + (v.free_camera ? "on (right stick)" : "off (the game's)") + " >";
     case Command::vsync: {
@@ -197,7 +197,7 @@ std::string entry_text(int i, const Values &v, bool quit_armed) {
         static const char *const kCrop[] = {"off", "3%", "5%", "7%", "10%"};
         return std::string("Overscan crop:  < ") + kCrop[v.overscan >= 0 && v.overscan <= 4 ? v.overscan : 0] + " >";
     }
-    case Command::fullscreen: return std::string("Full screen: ") + (v.fullscreen ? "on" : "off");
+    case Command::fullscreen: return std::string("Window mode: ") + (v.fullscreen ? "fullscreen" : "windowed");
     case Command::keys: return "Show keys";
     case Command::change_keys: return "Change keys";
     case Command::quit: return quit_armed ? "Really quit?  Enter / Cross again" : "Quit the game";

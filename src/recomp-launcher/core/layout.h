@@ -31,6 +31,8 @@ struct Facts {
     fs::path managed_data;
     // <ENV>_DATA: a test's own folder for everything, as a Portable installation would use
     fs::path test_data;
+    // Linux before v2: the folder below <cache_home>/<id> that held the build tools ("" for <cache_home>/<id> itself)
+    std::string legacy_tools;
 };
 
 struct Layout {

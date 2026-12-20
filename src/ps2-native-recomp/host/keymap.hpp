@@ -33,11 +33,11 @@ struct Config {
     double mouse_speed = 1.0;  // 0.1 to 10
     int mouse_invert = 0;      // 0 none, 1 left-right, 2 up-down, 3 both
     double mouse_deadzone = 0; // 0 to 0.9: how far the stick jumps out as soon as the mouse moves
-    int look = -1;             // the picture look (F2) written in keys.ini, -1 when the file has no 'look' line
+    int look = -1;             // the scaling filter (F2) written in keys.ini, -1 when the file has no 'look' line
     int scale = 0;             // the inner resolution (1 to 6 times the console's) used at the next start, 0 when the file has no 'scale' line
     int fps = -1;              // the rate to show (0: the game's own; 120, 180, 240: with pictures made between the game's), -1 when the file has no 'fps' line
     int sharp_2d = -1;         // how upscaled 2D art is filtered (0 soft, 1 sharp, 2 sharpest) at the next start, -1 when the file has no line
-    int widescreen = -1;       // the picture shape: 1 16:9, 0 4:3, 2 ultrawide, -1 when the file has no 'widescreen' line
+    int widescreen = -1;       // the aspect ratio: 1 16:9, 0 4:3, 2 ultrawide, -1 when the file has no 'widescreen' line
     int motion_blur = -1;      // motion blur: 1 on, 0 off, -1 when the file has no 'motion_blur' line
     int free_camera = -1;      // the right stick's free camera (where the game's build hooks it): 1 on, 0 off, -1 when the file has no line
     int stick_deadzone = 0;    // percent (0 to 50) of a controller stick's push that counts as no push, before the game's own dead zone

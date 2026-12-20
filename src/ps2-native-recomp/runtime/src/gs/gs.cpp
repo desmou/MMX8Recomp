@@ -77,6 +77,7 @@ bool g_watch = false;  // widescreen, no film: count this frame's primitives (th
 bool g_on = false;     // ... and the picture is wider than 4:3: make the 2D narrower
 float g_narrowing = 0.75f;  // ... by this much (4:3 over the picture shape), for the whole frame
 std::uint32_t g_3d = 0, g_2d = 0, g_squeezed = 0, g_other = 0;
+std::uint32_t g_3d_kept = 0;  // depth_tested_is_3d_below's shapes this frame: 3D only beside other 3D (see there)
 int g_flat_run = 0;
 bool g_flat = false;
 std::uint32_t g_targets[4] = {~0u, ~0u, ~0u, ~0u};  // the last buffers drawn into (blocks), the newest first
@@ -111,6 +112,11 @@ std::vector<Rule> g_rules;                   // empty: no hud.txt (or nothing in
 // damage numbers over the enemy it hit and the words of what Rion picks up from its font page, before its status display, and every
 // frame with one was taken for a menu's, which put the status display back in the middle while the label showed.
 std::vector<Rule> g_labels;
+// "scene_page <page> [tbw <width>] [rows <top> <bottom>] [texels <top> <bottom>]": 2D from that page is part of the 3D scene: it keeps
+// the place the game gave it, as depth_tested_is_3d_below's shapes do, and does not decide whether a frame is one of play. Mega Man X7
+// draws the lock-on marks around its targets so, at the very front (depth FFFFFFFF, past any depth bound) and before its status
+// display: narrowed, they slid off their targets toward the middle, and the status display jumped to the middle while one showed.
+std::vector<Rule> g_scene_pages;
 // "labels_outside_hud_rows": the same for any 2D lying wholly above or below the rows of every hud_page (the names of what Rion picks up,
 // the room's name): only 2D where the status display lies decides. Galerians: Ash shows no menu over its 3D (its Serum menu is a flat
 // screen), so labels the game draws first, wherever they are, made its status display jump.
@@ -132,6 +138,12 @@ bool g_depth_world = false;
 // depth (about D00), placed by the game with its widened projection. Narrowed, the markers slid toward the middle, off the enemy; and
 // drawn before the status display they were the first 2D of the frame, which made every frame with them one of a menu: the status
 // display jumped back to the middle while they showed. Its status display also hides at times in play, so this does not wait for one.
+// Only a shape drawn into the buffer of the 3D scene counts: Mega Man X7 draws its effects in the scene at their depth (its shields
+// about 9FE) and its status display at FFFE, but also the layers of its title, option and briefing screens depth tested (at 0, 400 and
+// 8000), into a buffer with no 3D. Counted as 3D, they made those 2D screens 16:9 pictures, stretched. They count as 3D only in a
+// frame with other 3D: the scene's buffer is remembered after its 3D stops, and Mega Man X7's menu after a stage, which draws into
+// that buffer every other frame a few shapes depth tested at 0, was a 16:9 picture whose boxes were narrowed only every other
+// frame, so they jumped sideways. (A scene fading in, with a few shapes in perspective beside them, still counts them.)
 std::uint32_t g_depth_world_below = 0;
 std::uint32_t g_world = 0;  // shapes it kept this frame (PS2_WIDE2D_LOG)
 char g_menu_by[96] = {};    // the shape that made this frame a menu's (PS2_WIDE2D_LOG=2)
@@ -141,7 +153,10 @@ std::uint32_t g_middle = 0; // status pieces this frame left in the middle (a me
 std::uint32_t g_min_3d = kMin3d;
 // "hud_fills": in a frame of play, a shape with no texture that lies inside a status bar element goes to the same side as the element.
 // Galerians: Ash fills its HP and AP bars with untextured gradient strips between the textured frames of its status display; left in
-// the middle they would stay behind when the frames move to the right edge.
+// the middle they would stay behind when the frames move to the right edge. Such a shape within the rows a hud_page names does not decide
+// whether a frame is one of play, and drawn before anything decided it, it goes with the status bar element of the frame before
+// that holds it: Mega Man X7 fills its life and weapon bars before it draws their frames, so its first 2D shape of every frame of
+// play was an untextured strip, and every frame counted as a menu's.
 bool g_fills = false;
 bool g_play_last = false;  // the frame before drew status bars (hud_edges)
 // "wrap_tiles <first page> <last page> <period> <tile width> <tile height>": a background of tiles that repeats every <period> pixels
@@ -212,7 +227,7 @@ void load() {
             std::istringstream in(std::string(line).substr(0, std::string(line).find('#')));
             for (std::string w; in >> w;) words.push_back(w);
         }
-        if (words.size() < 2 || (words[0] != "hud_page" && words[0] != "label_page")) continue;
+        if (words.size() < 2 || (words[0] != "hud_page" && words[0] != "label_page" && words[0] != "scene_page")) continue;
         const std::string &word = words[0];
         Rule r{static_cast<std::uint32_t>(std::strtoul(words[1].c_str(), nullptr, 16)) & 0x3FFFu, 0u};
         const auto is_number = [&](std::size_t i) {
@@ -235,7 +250,7 @@ void load() {
             else if (key == "follows" && word == "hud_page") r.follows = true, ++i;
             else good = false;
         }
-        if (good) (word == "label_page" ? g_labels : g_rules).push_back(r);
+        if (good) (word == "label_page" ? g_labels : word == "scene_page" ? g_scene_pages : g_rules).push_back(r);
         else std::fprintf(stderr, "[wide2d] %s: not understood, left out: %s", path.c_str(), line);
     }
     std::fclose(f);
@@ -254,6 +269,8 @@ void load() {
     };
     for (const Rule &r : g_labels)
         std::fprintf(stderr, "[wide2d] %s: 2D from %s is a label in the scene: it does not make a frame a menu's\n", path.c_str(), describe(r).c_str());
+    for (const Rule &r : g_scene_pages)
+        std::fprintf(stderr, "[wide2d] %s: 2D from %s is part of the 3D scene and keeps its place\n", path.c_str(), describe(r).c_str());
     for (const Rule &r : g_rules)
         std::fprintf(stderr, "[wide2d] %s: in widescreen the status bars of %s go to the sides\n", path.c_str(), describe(r).c_str());
 }
@@ -274,6 +291,13 @@ bool outside_rows(std::int32_t top, std::int32_t bottom) {
     for (const Rule &r : g_rules)
         if (bottom >= r.top && top <= r.bottom) return false;
     return true;
+}
+
+// hud_fills: whether rows top..bottom lie within the rows of a hud_page that names rows
+bool in_rows(std::int32_t top, std::int32_t bottom) {
+    for (const Rule &r : g_rules)
+        if (r.top != INT32_MIN && top >= r.top && bottom <= r.bottom) return true;
+    return false;
 }
 
 // The pieces of the frame that ended, grouped: pieces closer than a few pixels make one element.
@@ -326,6 +350,7 @@ void frame_start() {
     static const char *log_value = std::getenv("PS2_WIDE2D_LOG");
     static const bool log = log_value != nullptr;
     static const std::uint64_t log_every = log && std::atoi(log_value) >= 2 ? 1 : 30;  // PS2_WIDE2D_LOG=2: every frame
+    if (g_3d) g_3d += g_3d_kept;
     if (g_watch) {
         if (g_3d >= hud::g_min_3d) {
             g_flat_run = 0;
@@ -339,7 +364,7 @@ void frame_start() {
                 std::fprintf(stderr, "[wide2d] f%llu 3D %u, 2D %u (narrowed %u, status bars to the left %u, right %u), copies and backdrops %u: %s%s%s%s\n",
                              static_cast<unsigned long long>(frame_count()), g_3d, g_2d, g_squeezed, hud::g_moved_left, hud::g_moved_right, g_other,
                              g_flat ? "4:3 (no 3D)" : "16:9", hud::g_frame == 0 ? (log_every == 1 ? (std::string(", a menu by ") + hud::g_menu_by).c_str() : ", a menu") : "",
-                             hud::g_world ? (", " + std::to_string(hud::g_world) + " kept by their depth").c_str() : "",
+                             hud::g_world ? (", " + std::to_string(hud::g_world) + " kept in the scene").c_str() : "",
                              hud::g_middle ? (", " + std::to_string(hud::g_middle) + " status pieces in the middle").c_str() : "");
         }
     } else {
@@ -356,7 +381,7 @@ void frame_start() {
     g_watch = ps2::picture_widened() && !ps2::film_playing();
     g_on = g_watch && !g_flat;
     g_narrowing = ps2::picture_narrowing();
-    g_3d = g_2d = g_squeezed = g_other = 0;
+    g_3d = g_2d = g_squeezed = g_other = g_3d_kept = 0;
     hud::load();
     if (hud::g_frame == 1) hud::group();
     else if (hud::g_frame == 0) hud::g_elements.clear(), hud::g_pieces.clear();
@@ -401,13 +426,14 @@ const Vertex *look(const State &s, std::uint32_t prim, int needed, Vertex *out) 
     }
     const bool vector_unit = trace::g_path == 1;
     bool world = false;  // depth_tested_is_3d_below
-    if (depth && !vector_unit && !perspective && hud::g_depth_world_below && prim != 0) {
+    if (depth && !vector_unit && !perspective && hud::g_depth_world_below && prim != 0 && scene_buffer(fbp)) {
         world = true;
         for (int i = 0; i < needed && world; ++i) world = s.queue[i].z < hud::g_depth_world_below;
         hud::g_world += world;
     }
     if (perspective || world || (depth && (vector_unit || (hud::g_depth_world && (hud::g_play_last || hud::g_moved_left + hud::g_moved_right > 0)))) || prim == 0) {
-        g_3d += prim != 0;
+        g_3d += prim != 0 && !world;
+        g_3d_kept += world;
         return s.queue;
     }
     ++g_2d;
@@ -450,8 +476,11 @@ const Vertex *look(const State &s, std::uint32_t prim, int needed, Vertex *out) 
         std::uint32_t u0 = ~0u, u1 = 0, v0 = ~0u, v1 = 0;
         for (int i = 0; i < needed; ++i)
             u0 = std::min(u0, s.queue[i].u), u1 = std::max(u1, s.queue[i].u), v0 = std::min(v0, s.queue[i].v), v1 = std::max(v1, s.queue[i].v);
-        std::fprintf(stderr, "[wide2d] f%llu %s: prim %u x %d-%d y %d-%d uv %u-%u,%u-%u fbp %X fbw %u tbp %X cbp %X psm %u tbw %u cpsm %u csa %u attr %llX path %d scene %X\n", static_cast<unsigned long long>(frame_count()),
-                     why ? why : g_on ? "narrowed" : "left (4:3 picture)", prim, lo / 16, hi / 16, top / 16, bottom / 16, u0 / 16, u1 / 16, v0 / 16, v1 / 16, fbp, fbw, tbp,
+        std::uint32_t z0 = ~0u, z1 = 0;
+        for (int i = 0; i < needed; ++i) z0 = std::min(z0, s.queue[i].z), z1 = std::max(z1, s.queue[i].z);
+        std::fprintf(stderr, "[wide2d] f%llu %s: prim %u x %d-%d y %d-%d uv %u-%u,%u-%u z %X-%X ztst %u fbp %X fbw %u tbp %X cbp %X psm %u tbw %u cpsm %u csa %u attr %llX path %d scene %X\n", static_cast<unsigned long long>(frame_count()),
+                     why ? why : g_on ? "narrowed" : "left (4:3 picture)", prim, lo / 16, hi / 16, top / 16, bottom / 16, u0 / 16, u1 / 16, v0 / 16, v1 / 16, z0, z1,
+                     ((c.test >> 16) & 1u) ? static_cast<unsigned>((c.test >> 17) & 3u) : 9u, fbp, fbw, tbp,
                      static_cast<unsigned>((c.tex0 >> 37) & 0x3FFFu), static_cast<unsigned>((c.tex0 >> 20) & 0x3Fu), static_cast<unsigned>((c.tex0 >> 14) & 0x3Fu),
                      static_cast<unsigned>((c.tex0 >> 51) & 0xFu), static_cast<unsigned>((c.tex0 >> 56) & 0x1Fu), static_cast<unsigned long long>(attr), trace::g_path, g_scene);
     }
@@ -476,11 +505,20 @@ const Vertex *look(const State &s, std::uint32_t prim, int needed, Vertex *out) 
     const std::uint32_t tbw = static_cast<std::uint32_t>(c.tex0 >> 14) & 0x3Fu, psm = static_cast<std::uint32_t>(c.tex0 >> 20) & 0x3Fu;
     const hud::Box shape_box{lo / 16, hi / 16, top / 16, bottom / 16};
     const bool hud_piece = textured && !hud::g_rules.empty() && hud::piece(tbp, tbw, psm, shape_box, texels);
+    // scene_page: part of the 3D scene, placed by the game; it keeps its place and decides nothing
+    if (!hud_piece && textured && !hud::g_scene_pages.empty() && hud::piece(tbp, tbw, psm, shape_box, texels, hud::g_scene_pages)) {
+        if (log_this) [[unlikely]]
+            std::fprintf(stderr, "[wide2d] f%llu   (the shape above is part of the scene: kept where it is)\n", static_cast<unsigned long long>(frame_count()));
+        ++hud::g_world;
+        return s.queue;
+    }
     // label_page: a label in the scene does not decide it
     const bool label = !hud_piece && ((textured && !hud::g_labels.empty() &&
                                        hud::piece(tbp, tbw, psm, shape_box, texels, hud::g_labels)) ||
                                       (hud::g_labels_outside && hud::outside_rows(top / 16, bottom / 16)));
-    if (hud::g_frame < 0 && !label) {
+    // hud_fills: an untextured shape in the status bars' rows does not decide the frame
+    const bool fill = !textured && hud::g_fills && hud::in_rows(top / 16, bottom / 16);
+    if (hud::g_frame < 0 && !label && !fill) {
         hud::g_frame = hud_piece ? 1 : 0;
         if (!hud_piece)
             std::snprintf(hud::g_menu_by, sizeof hud::g_menu_by, "prim %u x %d-%d y %d-%d tbp %X%s texels %d-%d", prim, lo / 16, hi / 16, top / 16, bottom / 16, tbp,
@@ -495,7 +533,8 @@ const Vertex *look(const State &s, std::uint32_t prim, int needed, Vertex *out) 
         ++(anchor < 0 ? hud::g_moved_left : hud::g_moved_right);
     }
     bool fill_left = false;
-    if (!textured && hud::g_fills && hud::g_frame == 1 && hud::holds({lo / 16, hi / 16, top / 16, bottom / 16}, static_cast<std::int32_t>(width), fill_left)) {
+    if (!textured && hud::g_fills && (hud::g_frame == 1 || (fill && hud::g_frame < 0 && hud::g_play_last)) &&
+        hud::holds({lo / 16, hi / 16, top / 16, bottom / 16}, static_cast<std::int32_t>(width), fill_left)) {
         anchor = fill_left ? -1 : 1;
         ++(anchor < 0 ? hud::g_moved_left : hud::g_moved_right);
     }

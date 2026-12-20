@@ -57,6 +57,32 @@ int main(int argc, char** argv) {
     CHECK(placed.size() == 2 && placed[1].name == "movies");
     placed = place(d / "saturn/game.chd", kinds, {}, formats);
     CHECK(!placed.empty() && placed[0].name == "game" && placed[0].image.filename() == "game.chd");
+    // The discs a launcher keeps in launcher.ini, an earlier launcher's keys read too, and what each disc is given as.
+    {
+        const std::string legacy[] = {"usa_playstation"};
+        auto kept = core::disc::chosen_discs("[Launcher]\r\ndisc=C:/d/One.cue\r\nfullscreen=1\r\nother_disc=C:/d/Two.cue\r\n"
+                                             "usa_playstation=C:/p/Movies.cue\r\nother_disc=C:/d/Two.cue\r\n", legacy);
+        CHECK(kept.chosen == fs::path("C:/d/One.cue") && kept.by_hand.size() == 2 && kept.by_hand[1] == fs::path("C:/p/Movies.cue"));
+        kept.by_hand.pop_back();
+        CHECK(core::disc::with_chosen("[Launcher]\r\ndisc=C:/d/One.cue\r\nfullscreen=1\r\nusa_playstation=x\r\n", kept, legacy, true) ==
+              "[Launcher]\r\ndisc=C:/d/One.cue\r\nother_disc=C:/d/Two.cue\r\nfullscreen=1\r\n");
+        CHECK(core::disc::with_chosen("", kept, legacy, false) == "[Launcher]\ndisc=C:/d/One.cue\nother_disc=C:/d/Two.cue\n");
+        CHECK(core::disc::with_chosen("widescreen=1\n", {}, legacy, false) == "widescreen=1\n");
+        static constexpr std::string_view first_setup[] = {"--game", "{path}"}, first_play[] = {"--disc", "{path}"},
+                                          other_items[] = {"--other-disc", "{path}"};
+        const core::disc::DiscItems items[] = {{first_setup, first_play, ""}, {other_items, other_items, ""}, {{}, {}, "TEST_DISCS"},
+                                               {{}, {}, "TEST_DISCS"}};
+        const core::disc::Want wants[] = {{"disc1", {}, 1}, {"disc2", {}, 2}, {"movies", {}, 0}, {"voices", {}, 0}};
+        const core::disc::Placed placed[] = {{"disc2", "two.cue", false}, {"movies", "m.cue", true}, {"voices", "v.cue", true}};
+        auto setup_text = [](const fs::path& p) { return "/" + p.generic_string(); };
+        auto play_text = [](const fs::path& p) { return p.generic_string(); };
+        auto given = core::disc::given(placed, wants, items, "two.cue", setup_text, play_text);
+        CHECK((given.setup == std::vector<std::string>{"--game", "/two.cue", "--other-disc", "/two.cue"}));
+        CHECK((given.play == std::vector<std::string>{"--disc", "two.cue", "--other-disc", "two.cue"}));
+        CHECK(given.environment.size() == 1 && given.environment["TEST_DISCS"] == "m.cue|v.cue");
+        auto none = core::disc::given({}, wants, items, "one.cue", setup_text, play_text);
+        CHECK(none.play.size() == 2 && none.environment["TEST_DISCS"].empty());
+    }
     std::printf("%d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }

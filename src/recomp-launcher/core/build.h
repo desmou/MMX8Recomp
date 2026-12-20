@@ -18,6 +18,9 @@ struct ReadyRule {
     std::span<const std::string_view> files;
 };
 bool ready(const fs::path& build, const ReadyRule&);
+// The ready marker's second line, trimmed: which edition of the game the build is (empty, or `retail`, for the disc
+// itself; a mod's id from the profile's editions).
+std::string ready_edition(const fs::path& build);
 
 // Sixteen lower-case hex digits: the name of a build folder (the runtime id) or a sources folder.
 bool build_name(std::string_view);

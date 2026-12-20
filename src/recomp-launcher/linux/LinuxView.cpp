@@ -3,6 +3,7 @@
 // lines, shapes and gradients at the same places, in the game's colours (game_linux.h). Nothing of the game is in it.
 #include "LinuxView.h"
 #include "channel.h"
+#include "game_commands.h"
 #include "game_linux.h"
 #include "linux_assets.h"
 #include <SDL3/SDL.h>
@@ -125,7 +126,133 @@ void print(float x, float y, float w, float h, ImFont* font, float size, const s
     draw->AddText(font, px, ImVec2(std::round(p.x), std::round(p.y)), c, shown.c_str());
 }
 
-// The game's emblem (original artwork, release/game.json) around (x, y): its faces, then the lines over them.
+void emblem(float x, float y, float size, float angle);
+
+// Shapes of Home's picture or of the emblem (game::art::Item, release/game.json), in order, as LauncherView.cpp's draw()
+// paints them; `place` takes a point of the shapes to the window, and `size` is how much it scales them.
+template <class Place, size_t N>
+void items(const std::array<game::art::Item, N>& list, Place place, float size) {
+    const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    auto ring = [&](float x, float y, float w, float h, int n) {
+        std::vector<ImVec2> points;
+        for (int i = 0; i < n; ++i) {
+            const float a = 2 * pi * i / n;
+            points.push_back(place(x + w / 2 + w / 2 * std::cos(a), y + h / 2 + h / 2 * std::sin(a)));
+        }
+        return points;
+    };
+    int clips = 0;
+    for (const auto& it : list) {
+        const float* v = it.v;
+        switch (it.kind) {
+        case 0: {  // (the colour along the angle over the gradient's box, at the filled box's corners)
+            const float dx = std::cos(v[8] * pi / 180), dy = std::sin(v[8] * pi / 180);
+            float low = FLT_MAX, high = -FLT_MAX;
+            for (float cx : {v[0], v[0] + v[2]})
+                for (float cy : {v[1], v[1] + v[3]}) {
+                    low = std::min(low, cx * dx + cy * dy);
+                    high = std::max(high, cx * dx + cy * dy);
+                }
+            const float corners[4][2] = {{v[4], v[5]}, {v[4] + v[6], v[5]}, {v[4] + v[6], v[5] + v[7]}, {v[4], v[5] + v[7]}};
+            draw->PrimReserve(6, 4);
+            const ImDrawIdx base = static_cast<ImDrawIdx>(draw->_VtxCurrentIdx);
+            for (const auto& c : corners) {
+                const float t = high > low ? std::clamp((c[0] * dx + c[1] * dy - low) / (high - low), 0.0f, 1.0f) : 0;
+                draw->PrimWriteVtx(place(c[0], c[1]), uv, mix(it.color, it.color2, t));
+            }
+            for (int i : {0, 1, 2, 0, 2, 3}) draw->PrimWriteIdx(static_cast<ImDrawIdx>(base + i));
+            break;
+        }
+        case 1:
+            for (float x = v[0]; x < v[1]; x += v[2])
+                for (float y = v[3]; y < v[4]; y += v[5])
+                    draw->AddQuadFilled(place(x, y), place(x + v[6], y), place(x + v[6], y + v[6]), place(x, y + v[6]), col(it.color));
+            break;
+        case 2:
+            draw->AddLine(place(v[0], v[1]), place(v[2], v[3]), col(it.color), v[4] * size * k);
+            break;
+        case 3: {
+            std::vector<ImVec2> points;
+            for (int i = 0; i < it.count; ++i) points.push_back(place(it.points[i][0], it.points[i][1]));
+            polygon(points.data(), it.count, col(it.color));
+            break;
+        }
+        case 4: {
+            auto points = ring(v[0], v[1], v[2], v[3], 64);
+            draw->AddConvexPolyFilled(points.data(), int(points.size()), col(it.color));
+            break;
+        }
+        case 5: {
+            auto points = ring(v[0], v[1], v[2], v[3], 96);
+            draw->PrimReserve(int(points.size()) * 3, int(points.size()) + 1);
+            const ImDrawIdx base = static_cast<ImDrawIdx>(draw->_VtxCurrentIdx);
+            draw->PrimWriteVtx(place(v[0] + v[2] / 2, v[1] + v[3] / 2), uv, col(it.color));
+            for (const auto& point : points) draw->PrimWriteVtx(point, uv, col(it.color2));
+            for (int i = 0, n = int(points.size()); i < n; ++i) {
+                draw->PrimWriteIdx(base);
+                draw->PrimWriteIdx(static_cast<ImDrawIdx>(base + 1 + i));
+                draw->PrimWriteIdx(static_cast<ImDrawIdx>(base + 1 + (i + 1) % n));
+            }
+            break;
+        }
+        case 6: {  // (GDI+'s DrawArc: angles of the points themselves, clockwise from the x axis)
+            const float a = v[2] / 2, b = v[3] / 2, cx = v[0] + a, cy = v[1] + b;
+            // (a point every 2 degrees, or every 2 units of its length on a small one: shorter segments break the line up)
+            const float length = std::abs(v[5]) / 360 * pi * (a + b);
+            const int steps = std::max(2, int(std::ceil(std::min(std::abs(v[5]) / 2, std::max(8.0f, length / 2)))));
+            std::vector<ImVec2> points;
+            const bool whole = std::abs(v[5]) >= 360;  // (a whole ellipse's line is closed, without a seam)
+            for (int i = 0; i <= steps - (whole ? 1 : 0); ++i) {
+                const float angle = (v[4] + v[5] * i / steps) * pi / 180;
+                const float t = std::atan2(a * std::sin(angle), b * std::cos(angle));
+                points.push_back(place(cx + a * std::cos(t), cy + b * std::sin(t)));
+            }
+            stroke(points, col(it.color), v[6] * size, whole);
+            break;
+        }
+        case 7:
+            emblem(v[0], v[1], v[2], v[3]);
+            break;
+        case 8:
+            draw->PushClipRect(place(v[0], v[1]), place(v[0] + v[2], v[1] + v[3]), true);
+            ++clips;
+            break;
+        case 9:
+            if (clips) { draw->PopClipRect(); --clips; }
+            break;
+        case 10: {  // (an ellipse filled as case 0 fills a box: each point's colour along the angle over the gradient's box)
+            const float dx = std::cos(v[8] * pi / 180), dy = std::sin(v[8] * pi / 180);
+            float low = FLT_MAX, high = -FLT_MAX;
+            for (float cx : {v[0], v[0] + v[2]})
+                for (float cy : {v[1], v[1] + v[3]}) {
+                    low = std::min(low, cx * dx + cy * dy);
+                    high = std::max(high, cx * dx + cy * dy);
+                }
+            auto shade = [&](float x, float y) {
+                return mix(it.color, it.color2, high > low ? std::clamp((x * dx + y * dy - low) / (high - low), 0.0f, 1.0f) : 0);
+            };
+            constexpr int segments = 96;
+            const float cx = v[4] + v[6] / 2, cy = v[5] + v[7] / 2, rx = v[6] / 2, ry = v[7] / 2;
+            draw->PrimReserve(segments * 3, segments + 1);
+            const ImDrawIdx base = static_cast<ImDrawIdx>(draw->_VtxCurrentIdx);
+            draw->PrimWriteVtx(place(cx, cy), uv, shade(cx, cy));
+            for (int i = 0; i < segments; ++i) {
+                const float a = 2 * pi * i / segments, x = cx + rx * std::cos(a), y = cy + ry * std::sin(a);
+                draw->PrimWriteVtx(place(x, y), uv, shade(x, y));
+            }
+            for (int i = 0; i < segments; ++i) {
+                draw->PrimWriteIdx(base);
+                draw->PrimWriteIdx(static_cast<ImDrawIdx>(base + 1 + i));
+                draw->PrimWriteIdx(static_cast<ImDrawIdx>(base + 1 + (i + 1) % segments));
+            }
+            break;
+        }
+        }
+    }
+}
+
+// The game's emblem (original artwork, release/game.json) around (x, y): its shapes, or its faces, then the lines over
+// them.
 void emblem(float x, float y, float size, float angle) {
     const float c = std::cos(angle * pi / 180), s = std::sin(angle * pi / 180);
     auto place = [&](float px, float py) {
@@ -133,6 +260,7 @@ void emblem(float x, float y, float size, float angle) {
         py = (py - game::art::emblem_origin[1]) * size;
         return at(x + px * c - py * s, y + px * s + py * c);
     };
+    items(game::art::emblem_items, place, size);
     for (const auto& face : game::art::emblem_shapes) {
         ImVec2 points[8];
         for (int i = 0; i < face.count; ++i) points[i] = place(face.points[i][0], face.points[i][1]);
@@ -145,6 +273,10 @@ void emblem(float x, float y, float size, float angle) {
 
 // Home's picture (LauncherView.cpp: hero).
 void hero() {
+    if constexpr (!game::art::picture_items.empty()) {  // the game's own picture, whole
+        items(game::art::picture_items, [](float x, float y) { return at(x, y); }, 1);
+        return;
+    }
     draw->PushClipRect(at(345, 19), at(975, 493), true);
     gradient(345, 19, 630, 475, theme::hero_from, theme::hero_to, game::art::hero_angle);
     for (int x = 345; x < 975; x += 28)
@@ -179,8 +311,15 @@ void hero() {
     draw->PopClipRect();
 }
 
+// A game's table of its console's buttons (game::commands::controls_rows) in place of the device cards: a rule above each
+// row and below the last (where game::commands::controls_* put them).
+[[maybe_unused]] void controls_table() {
+    for (size_t row = 0; row <= game::commands::controls_rows.size(); ++row)
+        line(col(theme::card_rule), 1, 373, float(game::commands::controls_rule + int(row) * game::commands::controls_step), 947,
+             float(game::commands::controls_rule + int(row) * game::commands::controls_step));
+}
 // The Controls page's two cards: a keyboard and a controller, drawn in lines.
-void input_devices() {
+[[maybe_unused]] void input_devices() {
     const ImU32 c = col(theme::accent);
     for (float x : {375.f, 661.f}) {
         fill(col(theme::input), x, 132, 270, device_cards_bottom - 132);
@@ -218,10 +357,13 @@ void frame() {
 const char* name_of(Page which) {
     switch (which) {
     case Page::Home: return "Home";
-    case Page::Display:
-    case Page::Picture: return "Graphics";
-    case Page::Game: return "Game settings";
+    case Page::Gameplay: return "Gameplay";
     case Page::Controls: return "Controls";
+    case Page::Display: return "Display";
+    case Page::Graphics: return "Graphics";
+    case Page::Audio: return "Audio";
+    case Page::Interface: return "Interface";
+    case Page::Accessibility: return "Accessibility";
     case Page::Build: return "Build & updates";
     }
     return "";
@@ -232,24 +374,42 @@ void surface() {
     gradient(0, 0, left, 512, theme::sidebar_from, theme::sidebar_to, 72);
     const ImVec2 corner[] = {at(0, 0), at(202, 0), at(0, 199)};
     draw->AddConvexPolyFilled(corner, 3, col(theme::sidebar_corner));
-    for (int n = 0; n < 4; ++n) line(col(theme::sidebar_stripes), 1, 7 + n * 18.f, 0, 0, 7 + n * 18.f);
+    if constexpr (!game::art::sidebar_items.empty())  // (in place of the stripes)
+        items(game::art::sidebar_items, [](float x, float y) { return at(x, y); }, 1);
+    else
+        for (int n = 0; n < 4; ++n) line(col(theme::sidebar_stripes), 1, 7 + n * 18.f, 0, 0, 7 + n * 18.f);
     line(col(theme::sidebar_rule), 1, left, 0, left, 512);
     fill(col(theme::accent), 29, 31, 30, 3);
     fill(col(theme::logo_mark), 63, 31, 15, 3);
     frame();
-    if (page == Page::Controls) input_devices();
+    if (page == Page::Controls) {
+        if constexpr (!game::commands::controls_rows.empty()) controls_table();
+        else input_devices();
+    }
     fill(col(theme::footer), 0, 512, canvas_w, 58);
     line(col(theme::footer_rule), 1, 0, 512, canvas_w, 512);
     fill(col(state.installed ? theme::accent : theme::action), 28, 535, 7, 7);
 
     const ImU32 white = col(theme::white), secondary = col(theme::secondary), cyan = col(theme::accent);
     print(29, 40, 260, 22, action_font, 19, game::art::kicker, cyan);
-    print(25, 66, 291, 53, title_font, 48, game::art::name, white);
-    if (game::art::recomp_small) print(29, 125, 291, 27, action_font, 19, "RECOMP", secondary);
+    if constexpr (game::art::recomp_lines) {  // the title line by line, each in its face and colour
+        for (const auto& l : game::art::title_lines)
+            print(float(l.x), float(l.y), 291, l.title ? 53 : 36, l.title ? title_font : heading_font, l.title ? 48 : 31, l.text,
+                  col(l.color));
+    } else print(25, 66, 291, 53, title_font, 48, game::art::name, white);
+    if (game::art::recomp_lines) {
+        // (RECOMP is on the version line below)
+    } else if (game::art::recomp_inline) {  // RECOMP follows the title's second line, in the smaller face
+        print(25, 108, 291, 53, title_font, 48, game::art::name2, white);
+        const float wide = title_font->CalcTextSizeA(48 * em * k, FLT_MAX, 0, game::art::name2).x / k;
+        print(25 + std::round(wide) + 14, 127, 110, 27, action_font, 19, "RECOMP", secondary);
+    } else if (game::art::recomp_small) print(29, 125, 291, 27, action_font, 19, "RECOMP", secondary);
     else print(25, 108, 291, 53, title_font, 48, "RECOMP", white);
-    print(30, 169, 264, 19, mono_font, 14, "LINUX x64   /   v" LAUNCHER_VERSION, secondary);
+    print(30, 169, 264, 19, mono_font, 14,
+          game::art::recomp_lines ? "RECOMP   /   v" LAUNCHER_VERSION "   /   LINUX" : "LINUX x64   /   v" LAUNCHER_VERSION, secondary);
     if (page == Page::Home) {
-        print(375, 36, 300, 25, mono_font, 14, std::string(GAME_SERIAL "   /   ") + game::art::system_upper, cyan);
+        print(375, float(game::commands::home_serial_y), 300, 25, mono_font, 14, std::string(GAME_SERIAL "   /   ") + game::art::system_upper,
+              cyan);
         print(374, 407, 577, 38, heading_font, 31,
               state.current ? "Ready to play" : state.installed ? "Game update" : GAME_REGION " disc setup", white);
         print(375, 450, 574, 23, body_font, 15,
@@ -258,13 +418,31 @@ void surface() {
               secondary);
     } else {
         print(374, 49, 554, 45, heading_font, 31, name_of(page), white);
-        if (page == Page::Controls) {
+        if (page == Page::Controls && !game::commands::controls_rows.empty()) {
+            using namespace game::commands;
+            const int high = std::min(30, controls_step);
+            for (size_t c = 0; c < controls_columns.size(); ++c)
+                print(controls_x[c], controls_heading, controls_widths[c], 30, mono_font, 14, std::string(controls_columns[c]), cyan);
+            for (size_t row = 0; row < controls_rows.size(); ++row)
+                for (size_t c = 0; c < controls_columns.size(); ++c)
+                    print(controls_x[c], controls_first + int(row) * controls_step, controls_widths[c], high, body_font, 15,
+                          std::string(controls_rows[row].cells[c]), c ? white : secondary);
+        } else if (page == Page::Controls) {
             print(392, 185, 238, 30, action_font, 19, "Keyboard & mouse", white);
             print(678, 185, 238, 30, action_font, 19, "Controller", white);
         }
     }
 }
 
+}  // namespace (the page's drawing)
+
+int controls_bottom() {
+    if constexpr (!game::commands::controls_rows.empty())
+        return game::commands::controls_rule + int(game::commands::controls_rows.size()) * game::commands::controls_step;
+    return device_cards_bottom;
+}
+
+namespace {
 ImFont* font(const unsigned char* data, unsigned long size) {
     ImFontConfig config;
     config.FontDataOwnedByAtlas = false;  // (it is the program's own, not to be freed)

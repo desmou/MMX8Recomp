@@ -2,6 +2,34 @@
   "console": "ps2",
   "system": "PlayStation 2",
   "region": "{serial}",
+  "source": "translator",
+  "scripts_needed": [
+    "scripts/prepare_windows.ps1",
+    "scripts/build_game.sh"
+  ],
+  "linux_scripts_needed": [
+    "scripts/prepare_linux.sh"
+  ],
+  "scale": [
+    1,
+    6
+  ],
+  "tool_check": "--check-tools",
+  "settings_in_build": false,
+  "play_window": "mode",
+  "kept_disc": "{region}/{game_dir}/disc.iso",
+  "windows_manifest": "dialog",
+  "build_action": "rebuild",
+  "saves_folder": "",
+  "texts": {
+    "game": "The game saves to a {system} memory card file. F5 makes a quick save of the whole game and F8 loads it.",
+    "during_play": "During play:  F1 quick menu  ·  F2 next scaling filter  ·  F5 quick save  ·  F8 quick load\nF9 problem report  ·  F11 or Alt+Enter full screen",
+    "controls": "A controller works as soon as it is plugged in. Edit keys opens keys.ini, where each button of the game's controller has its keys and mouse buttons.",
+    "controls_unlocked": "Or during play: F1, then Keys.",
+    "graphics_note": "During play, F1 opens the quick menu with the same settings.",
+    "build": "Rebuild game compiles the vector programs recorded while you played into the game, which makes those scenes run faster.",
+    "build_button": "Rebuild game"
+  },
   "ready": {
     "line": "{serial}",
     "prefix": false,
@@ -15,7 +43,7 @@
       "{game_dir}/disc.iso"
     ]
   },
-  "keys_file": "keys.ini",
+  "keys_file": "{game_data}/keys.ini",
   "keys_template": "scripts/keys.ini",
   "player_files": [
     "launcher.ini",
@@ -59,6 +87,13 @@
           "-Image",
           "{input}"
         ]
+      },
+      {
+        "if": "patch",
+        "then": [
+          "-Patch",
+          "{patch}"
+        ]
       }
     ],
     "linux": [
@@ -78,6 +113,13 @@
         ]
       },
       {
+        "if": "patch",
+        "then": [
+          "--patch",
+          "{patch}"
+        ]
+      },
+      {
         "if": "built",
         "then": [
           "--built"
@@ -94,7 +136,7 @@
       "{game_dir}",
       "{settings}",
       "--quick-dir",
-      "{user}",
+      "{game_data}",
       "--memcard",
       "{user}\\Memory Cards/{memory_card}",
       "{extra}"
@@ -107,7 +149,7 @@
       "{game_dir}",
       "{settings}",
       "--quick-dir",
-      "{user}",
+      "{game_data}",
       "--memcard",
       "{user}/Memory Cards/{memory_card}",
       "{extra}"
@@ -133,7 +175,14 @@
       "--frames",
       "600"
     ],
-    "folder": "{region}"
+    "folder": "{region}",
+    "passed": "The game ran its first 600 pictures.",
+    "failed": "The game did not run its first 600 pictures",
+    "expect": [
+      "frame limit reached"
+    ],
+    "exit_checked": false,
+    "windows_exit_only": true
   },
   "environment": [
     {
@@ -159,9 +208,9 @@
   "settings": [
     {
       "name": "scale",
-      "label": "Resolution",
-      "page": "display",
-      "slot": 1,
+      "label": "Internal resolution",
+      "page": "graphics",
+      "slot": 0,
       "store": "keys",
       "key": "scale",
       "choices": [
@@ -197,7 +246,7 @@
       "name": "fps",
       "label": "Frame rate",
       "page": "display",
-      "slot": 2,
+      "slot": 1,
       "store": "keys",
       "key": "fps",
       "choices": [
@@ -229,9 +278,9 @@
     },
     {
       "name": "look",
-      "label": "Picture look",
-      "page": "picture",
-      "slot": 0,
+      "label": "Scaling filter",
+      "page": "graphics",
+      "slot": 1,
       "store": "keys",
       "key": "look",
       "choices": [
@@ -271,8 +320,8 @@
     {
       "name": "sharp_2d",
       "label": "Text and menus",
-      "page": "picture",
-      "slot": 1,
+      "page": "graphics",
+      "slot": 2,
       "store": "keys",
       "key": "sharp_2d",
       "choices": [
@@ -298,7 +347,7 @@
       "name": "aspect",
       "label": "Aspect ratio",
       "page": "display",
-      "slot": 3,
+      "slot": 2,
       "store": "keys",
       "key": "widescreen",
       "choices": [
@@ -327,7 +376,7 @@
       "name": "vsync",
       "label": "VSync",
       "page": "display",
-      "slot": 4,
+      "slot": 3,
       "store": "keys",
       "key": "vsync",
       "choices": [
@@ -351,8 +400,8 @@
     {
       "name": "fps_counter",
       "label": "FPS counter",
-      "page": "picture",
-      "slot": 2,
+      "page": "interface",
+      "slot": 0,
       "store": "keys",
       "key": "show_fps",
       "choices": [
@@ -423,8 +472,8 @@
     {
       "name": "hdr",
       "label": "HDR",
-      "page": "picture",
-      "slot": 3,
+      "page": "display",
+      "slot": 4,
       "store": "keys",
       "key": "hdr",
       "linux": false,
@@ -444,8 +493,8 @@
     {
       "name": "hdr_paper_white",
       "label": "HDR paper white",
-      "page": "picture",
-      "slot": 4,
+      "page": "display",
+      "slot": 5,
       "store": "keys",
       "key": "hdr_paper_white",
       "linux": false,
@@ -504,8 +553,8 @@
     {
       "name": "hdr_peak",
       "label": "HDR highlights",
-      "page": "picture",
-      "slot": 5,
+      "page": "display",
+      "slot": 6,
       "store": "keys",
       "key": "hdr_peak",
       "linux": false,
@@ -552,7 +601,7 @@
     {
       "name": "button_prompts",
       "label": "Button prompts",
-      "page": "controls",
+      "page": "interface",
       "slot": 1,
       "store": "keys",
       "key": "button_prompts",
@@ -622,5 +671,18 @@
   },
   "folders_made": [
     "Memory Cards"
-  ]
+  ],
+  "renamed": [],
+  "legacy_linux_tools": "",
+  "files": [],
+  "linux_usage": {
+    "play": "[--fullscreen] [--scale=1-6] [--fps=off|120|180|240] [--aspect={aspects}] [...]",
+    "kept": "start the game; a setting given here is kept in keys.ini",
+    "verify": "run the game's first 600 pictures without a window, as setup does at the end",
+    "keys": "open keys.ini (keys and graphics settings)",
+    "end": "--portable keeps the game and saves in a Data folder beside this program. In play, F1 opens the quick menu\n(internal resolution, {quick_menu}), F11 switches full screen, F5 and F8 quick save and load.\n",
+    "folders": "Game:          {region}\nMemory card:   {user}/Memory Cards/{memory_card}\nSettings:      {game_data}/keys.ini\nQuick saves:   {game_data}/states\nLogs:          {logs}\n"
+  },
+  "done_kept": "{game_dir}/disc.iso",
+  "support_files": {}
 }

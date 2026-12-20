@@ -79,3 +79,5 @@ recomp_*.cpp
 /play.cmd
 /rebuild.sh
 /.shared-*/
+/AGENTS.md
+/CLAUDE.md

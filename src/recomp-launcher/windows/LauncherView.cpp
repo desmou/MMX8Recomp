@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cwchar>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -16,6 +17,7 @@
 #include <uxtheme.h>
 #include "channel.h"
 #include "game.h"
+#include "game_commands.h"
 
 namespace launcher_view {
 namespace {
@@ -82,6 +84,13 @@ void text(HDC dc, RECT bounds, HFONT font, const wchar_t* value, COLORREF fg,
     DrawTextW(dc, value, -1, &bounds, flags | DT_NOPREFIX);
     SelectObject(dc, old);
 }
+// UTF-8 text (the profile's tables) as Windows draws it.
+std::wstring widen(std::string_view text) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring out(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n);
+    return out;
+}
 void print(HDC dc, int x, int y, int w, int h, HFONT font, const wchar_t* value, COLORREF fg) {
     text(dc, place(x, y, w, h), font, value, color(fg, COLOR_WINDOWTEXT));
 }
@@ -98,7 +107,75 @@ void shape(Gdiplus::Graphics& g, const Color& c, std::initializer_list<PointF> p
     g.FillPolygon(&b, points.begin(), static_cast<INT>(points.size()));
 }
 
-// The game's emblem (original artwork, release/game.json), around (x, y): its faces, then the lines over them.
+void emblem(Gdiplus::Graphics& g, float x, float y, float size, float angle);
+// Shapes of the Home picture or the emblem (game::Item, release/game.json), in order.
+template <size_t N>
+void draw(Gdiplus::Graphics& g, const std::array<game::Item, N>& items) {
+    std::vector<GraphicsState> clips;
+    for (const auto& it : items) {
+        const float* v = it.v;
+        switch (it.kind) {
+        case 0: {
+            LinearGradientBrush b(RectF(v[0], v[1], v[2], v[3]), Color(it.color), Color(it.color2), v[8]);
+            g.FillRectangle(&b, v[4], v[5], v[6], v[7]);
+            break;
+        }
+        case 1:
+            for (float x = v[0]; x < v[1]; x += v[2])
+                for (float y = v[3]; y < v[4]; y += v[5]) fill(g, Color(it.color), x, y, v[6], v[6]);
+            break;
+        case 2:
+            line(g, Color(it.color), v[4], v[0], v[1], v[2], v[3]);
+            break;
+        case 3: {
+            std::vector<PointF> points;
+            for (int i = 0; i < it.count; ++i) points.emplace_back(it.points[i][0], it.points[i][1]);
+            SolidBrush b{Color(it.color)};
+            g.FillPolygon(&b, points.data(), it.count);
+            break;
+        }
+        case 4: {
+            SolidBrush b{Color(it.color)};
+            g.FillEllipse(&b, v[0], v[1], v[2], v[3]);
+            break;
+        }
+        case 5: {
+            GraphicsPath path;
+            path.AddEllipse(v[0], v[1], v[2], v[3]);
+            PathGradientBrush glow(&path);
+            glow.SetCenterColor(Color(it.color));
+            Color edge(it.color2);
+            INT count = 1;
+            glow.SetSurroundColors(&edge, &count);
+            g.FillPath(&glow, &path);
+            break;
+        }
+        case 6: {
+            Pen pen(Color(it.color), v[6]);
+            g.DrawArc(&pen, v[0], v[1], v[2], v[3], v[4], v[5]);
+            break;
+        }
+        case 7:
+            emblem(g, v[0], v[1], v[2], v[3]);
+            break;
+        case 8:
+            clips.push_back(g.Save());
+            g.SetClip(RectF(v[0], v[1], v[2], v[3]));
+            break;
+        case 9:
+            if (!clips.empty()) { g.Restore(clips.back()); clips.pop_back(); }
+            break;
+        case 10: {
+            LinearGradientBrush b(RectF(v[0], v[1], v[2], v[3]), Color(it.color), Color(it.color2), v[8]);
+            g.FillEllipse(&b, v[4], v[5], v[6], v[7]);
+            break;
+        }
+        }
+    }
+}
+
+// The game's emblem (original artwork, release/game.json), around (x, y): its shapes, or its faces, then the lines over
+// them.
 void emblem(Gdiplus::Graphics& g, float x, float y, float size, float angle) {
     const auto saved = g.Save();
     g.TranslateTransform(x, y);
@@ -106,6 +183,7 @@ void emblem(Gdiplus::Graphics& g, float x, float y, float size, float angle) {
     g.ScaleTransform(size, size);
     if (game::emblem_origin[0] || game::emblem_origin[1])
         g.TranslateTransform(-game::emblem_origin[0], -game::emblem_origin[1]);
+    draw(g, game::emblem_items);
     for (const auto& face : game::emblem_shapes) {
         PointF points[8];
         for (int i = 0; i < face.count; ++i) points[i] = PointF(face.points[i][0], face.points[i][1]);
@@ -118,7 +196,16 @@ void emblem(Gdiplus::Graphics& g, float x, float y, float size, float angle) {
     g.Restore(saved);
 }
 
-void input_devices(Gdiplus::Graphics& g) {
+// A game's table of its console's buttons (game::commands::controls_rows), in place of the device cards: a rule above
+// each row and below the last (where game::commands::controls_* put them); the words are printed with the page's text.
+[[maybe_unused]] void controls_table(Gdiplus::Graphics& g) {
+    using namespace game::commands;
+    const auto edge = tint(color(theme::card_rule, COLOR_WINDOWTEXT));
+    for (size_t row = 0; row <= controls_rows.size(); ++row)
+        line(g, edge, 1, 373, float(controls_rule + int(row) * controls_step), 947, float(controls_rule + int(row) * controls_step));
+}
+
+[[maybe_unused]] void input_devices(Gdiplus::Graphics& g) {
     const Color stroke = tint(color(cyan, COLOR_WINDOWTEXT));
     Pen outline(stroke, 2);
     for (float x : {375.f, 661.f}) {
@@ -146,6 +233,10 @@ void input_devices(Gdiplus::Graphics& g) {
 }
 
 void hero(Gdiplus::Graphics& g) {
+    if constexpr (!game::picture_items.empty()) {  // the game's own picture, whole
+        draw(g, game::picture_items);
+        return;
+    }
     const auto zone = g.Save();
     g.SetClip(RectF(345, 19, 630, 474));
     LinearGradientBrush wash(RectF(345, 19, 630, 475), Color(theme::hero_from), Color(theme::hero_to), game::hero_angle);
@@ -219,26 +310,27 @@ const wchar_t* name_of(Page which) {
     switch (which) {
     case Page::Home:
         return L"Home";
-    case Page::Display:
-    case Page::Picture:
-        return L"Graphics";
-    case Page::Game:
-        return L"Game settings";
+    case Page::Gameplay:
+        return L"Gameplay";
     case Page::Controls:
         return L"Controls";
+    case Page::Display:
+        return L"Display";
+    case Page::Graphics:
+        return L"Graphics";
+    case Page::Audio:
+        return L"Audio";
+    case Page::Interface:
+        return L"Interface";
+    case Page::Accessibility:
+        return L"Accessibility";
     case Page::Build:
         return L"Build & updates";
     default:
         return L"";
     }
 }
-bool graphics_page() { return page == Page::Display || page == Page::Picture; }
-bool active(int id) {
-    return (id == Home && page == Page::Home) || (id == Graphics && graphics_page()) ||
-           (id == Game && page == Page::Game) || (id == Controls && page == Page::Controls) ||
-           (id == Build && page == Page::Build) || (id == Display && page == Page::Display) ||
-           (id == Picture && page == Page::Picture);
-}
+bool active(int id) { return id >= Home && id <= Build && page == static_cast<Page>(id - Home); }
 bool visible(const Element& e) {
     if (e.id == 1)
         return is_installed;
@@ -246,8 +338,6 @@ bool visible(const Element& e) {
         return !is_installed;
     if (e.id == 103)
         return package_only || (is_installed && !is_current);
-    if (e.id >= Display && e.id <= Picture)
-        return graphics_page();
     return e.page == Page::All || e.page == page;
 }
 
@@ -360,8 +450,10 @@ void draw_surface(HDC dc) {
                                      72.0f);
             g.FillRectangle(&side, 0, 0, left, 512);
             shape(g, Color(theme::sidebar_corner), {{0, 0}, {202, 0}, {0, 199}});
-            for (int n = 0; n < 4; ++n)
-                line(g, Color(theme::sidebar_stripes), 1, 7 + n * 18.f, 0, 0, 7 + n * 18.f);
+            if constexpr (!game::sidebar_items.empty()) draw(g, game::sidebar_items);
+            else
+                for (int n = 0; n < 4; ++n)
+                    line(g, Color(theme::sidebar_stripes), 1, 7 + n * 18.f, 0, 0, 7 + n * 18.f);
         }
         line(g, tint(color(theme::sidebar_rule, COLOR_WINDOWTEXT)), 1, left, 0, left, 512);
         if (show_logo) {
@@ -373,8 +465,10 @@ void draw_surface(HDC dc) {
             fill(g, tint(color(theme::logo_mark, COLOR_WINDOWTEXT)), 63, 31, 15, 3);
         }
         frame(g);
-        if (page == Page::Controls)
-            input_devices(g);
+        if (page == Page::Controls) {
+            if constexpr (!game::commands::controls_rows.empty()) controls_table(g);
+            else input_devices(g);
+        }
         fill(g, tint(color(theme::footer, COLOR_WINDOW)), 0, 512, canvas_w, 58);
         line(g, tint(color(theme::footer_rule, COLOR_WINDOWTEXT)), 1, 0, 512, canvas_w, 512);
         fill(g, tint(color(is_installed ? cyan : gold, COLOR_HIGHLIGHT)), 28, 535, 7, 7);
@@ -384,13 +478,29 @@ void draw_surface(HDC dc) {
              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     else {
         print(dc, 29, 40, 260, 22, action_font, GAME_KICKER_W, cyan);
-        print(dc, 25, 66, 291, 53, title_font, GAME_NAME_W, white);
-        if (game::recomp_small) print(dc, 29, 125, 291, 27, action_font, L"RECOMP", secondary);
+        if constexpr (game::recomp_lines) {
+            // the title line by line, each in its face and colour; RECOMP on the version line
+            for (const auto& l : game::title_lines)
+                print(dc, l.x, l.y, 291, l.title ? 53 : 36, l.title ? title_font : heading_font, l.text, l.color);
+        } else print(dc, 25, 66, 291, 53, title_font, GAME_NAME_W, white);
+        if (game::recomp_lines) {
+            // (RECOMP is on the version line below)
+        } else if (game::recomp_inline) {
+            // RECOMP follows the title's second line, in the smaller face.
+            print(dc, 25, 108, 291, 53, title_font, GAME_NAME2_W, white);
+            SIZE extent{};
+            auto old = SelectObject(dc, title_font);
+            GetTextExtentPoint32W(dc, GAME_NAME2_W, static_cast<int>(std::wcslen(GAME_NAME2_W)), &extent);
+            SelectObject(dc, old);
+            print(dc, 25 + int(extent.cx / scale) + 14, 127, 110, 27, action_font, L"RECOMP", secondary);
+        } else if (game::recomp_small) print(dc, 29, 125, 291, 27, action_font, L"RECOMP", secondary);
         else print(dc, 25, 108, 291, 53, title_font, L"RECOMP", white);
-        print(dc, 30, 169, 264, 19, mono_font, L"WINDOWS x64   /   v" LAUNCHER_VERSION_W, secondary);
+        print(dc, 30, 169, 264, 19, mono_font,
+              game::recomp_lines ? L"RECOMP   /   v" LAUNCHER_VERSION_W : L"WINDOWS x64   /   v" LAUNCHER_VERSION_W, secondary);
     }
     if (page == Page::Home) {
-        print(dc, 375, backdrop.image && !high_contrast ? 381 : 36, 300, 25, mono_font, GAME_SERIAL_W L"   /   " GAME_SYSTEM_UPPER_W, cyan);
+        print(dc, 375, backdrop.image && !high_contrast ? 381 : game::commands::home_serial_y, 300, 25, mono_font,
+              GAME_SERIAL_W L"   /   " GAME_SYSTEM_UPPER_W, cyan);
         print(dc, 374, 407, 577, 38, heading_font, is_current ? L"Ready to play" : is_installed ? L"Game update" : GAME_REGION_W L" disc setup",
               white);
         print(dc, 375, 450, 574, 23, body_font,
@@ -399,7 +509,16 @@ void draw_surface(HDC dc) {
               secondary);
     } else {
         print(dc, 374, 49, 554, 45, heading_font, name_of(page), white);
-        if (page == Page::Controls) {
+        if (page == Page::Controls && !game::commands::controls_rows.empty()) {
+            using namespace game::commands;
+            const int high = std::min(30, controls_step);
+            for (size_t c = 0; c < controls_columns.size(); ++c)
+                print(dc, controls_x[c], controls_heading, controls_widths[c], 30, mono_font, widen(controls_columns[c]).c_str(), cyan);
+            for (size_t row = 0; row < controls_rows.size(); ++row)
+                for (size_t c = 0; c < controls_columns.size(); ++c)
+                    print(dc, controls_x[c], controls_first + int(row) * controls_step, controls_widths[c], high, body_font,
+                          widen(controls_rows[row].cells[c]).c_str(), c ? white : secondary);
+        } else if (page == Page::Controls) {
             print(dc, 392, 185, 238, 30, action_font, L"Keyboard & mouse", white);
             print(dc, 678, 185, 238, 30, action_font, L"Controller", white);
         }
@@ -533,6 +652,11 @@ void change_page(Page which) {
     layout();
 }
 Page current_page() { return page; }
+int controls_bottom() {
+    if constexpr (!game::commands::controls_rows.empty())
+        return game::commands::controls_rule + int(game::commands::controls_rows.size()) * game::commands::controls_step;
+    return device_cards_bottom;
+}
 void set_install_state(bool installed, bool current, bool standalone, bool portable) {
     is_installed = installed;
     is_current = current;
@@ -582,7 +706,7 @@ bool draw_item(const DRAWITEMSTRUCT& d) {
     }
     const int id = d.CtlID;
     const bool primary = id == 1 || id == 106;
-    const bool nav = id >= Home && id <= Build, tab = id >= Display && id <= Picture, current = active(id);
+    const bool nav = id >= Home && id <= Build, current = active(id);
     const bool hover = GetPropW(d.hwndItem, L"Launcher.Hover") != nullptr,
                pressed = (d.itemState & ODS_SELECTED) != 0;
     const bool sidebar = nav || primary || id == 103;
@@ -623,8 +747,6 @@ bool draw_item(const DRAWITEMSTRUCT& d) {
             fill(g, tint(accent), 0, 0, w, h);
             Pen edge(tint(color(current ? cyan : theme::button_edge, COLOR_WINDOWTEXT)), 1);
             g.DrawRectangle(&edge, 0.f, 0.f, w - 1, h - 1);
-            if (current && tab)
-                fill(g, tint(color(cyan, COLOR_HIGHLIGHTTEXT)), 0, h - px(3), w, px(3));
         }
     }
     std::wstring caption;

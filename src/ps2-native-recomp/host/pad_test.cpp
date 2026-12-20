@@ -173,6 +173,7 @@ constexpr Expect kButtons[] = {
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     SDL_SetMainReady();
+    SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");  // as open_window: buttons by their place
     if (SDL_Init(SDL_INIT_GAMECONTROLLER) != 0) {
         std::printf("SDL: %s\n", SDL_GetError());
         return 1;

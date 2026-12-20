@@ -104,19 +104,28 @@ The first start after an update from 0.5.1 or earlier tidies a Standard installa
 
 With the game and launcher closed, back up `Memory Cards\mmx8.ps2`, `keys.ini` and `states`. To move a Portable installation, move the whole folder and reopen **Mega Man X8 Recomp.exe**. To uninstall it, back up `Data` outside that folder first, then delete the folder. For Standard, delete the installation folder (`%LOCALAPPDATA%\Programs\Mega Man X8 Recomp` unless you chose another), `%LOCALAPPDATA%\Mega Man X8 Recomp` and the Start menu shortcut. Your account retains the player data.
 
-## Graphics
+## Display and graphics
 
-Choose the settings in the launcher's **Graphics** page, or press **F1** during play to open the quick menu over the paused game. Both write the same lines of `keys.ini`.
+Choose the settings in the launcher's **Display**, **Graphics** and **Interface** pages, or press **F1** during play to open the quick menu over the paused game. Both write the same lines of `keys.ini`.
 
-- **Resolution** draws the game at 1 to 6 times the console's own resolution. 3× fills a 1080p screen, 4× a 1440p screen and 5× a 4K screen. The launcher picks the step that fills your screen the first time.
-- **Frame rate** shows pictures made between the game's own 60 a second, for 120, 180 or 240 pictures a second on a screen that refreshes that fast. The game itself runs at its original speed, and its picture arrives about a hundredth of a second later. Original turns this off.
-- **Picture look** chooses how the picture is enlarged to the window: sharp, crisp or soft, each with or without smoothed edges. **F2** steps through the looks during play.
-- **Text and menus** sets how sharply the 2D parts are drawn above 1×.
-- **Aspect ratio** chooses the console's 4:3 picture or **Widescreen (16:9)**. See [Widescreen](#widescreen) below. The quick menu's **Picture shape** switches it during play.
-- **VSync** sets how pictures wait for the screen. **Fast** shows the newest picture at each refresh, with no tearing and no waiting. **On** makes every picture wait for a refresh. **Off** shows each picture at once, and a tear line can show.
-- **FPS counter** shows two rates in the top left corner: the pictures shown on the screen (amber) and the game's own frames (green). **Rates and frame times** adds a graph of the time between the last pictures, in the same colours, with faint lines at 60 and 30 a second.
-- **HDR** shows the game on an HDR screen. See [HDR](#hdr) below.
+**Display**: how the picture reaches your screen.
+
 - **Window mode** opens the game in a window or fullscreen. **F11** or **Alt+Enter** switches during play.
+- **Frame rate** shows pictures made between the game's own 60 a second, for 120, 180 or 240 pictures a second on a screen that refreshes that fast. The game itself runs at its original speed, and its picture arrives about a hundredth of a second later. Original turns this off.
+- **Aspect ratio** chooses the console's 4:3 picture or **Widescreen (16:9)**. See [Widescreen](#widescreen) below. **F1** switches it during play.
+- **VSync** sets how pictures wait for the screen. **Fast** shows the newest picture at each refresh, with no tearing and no waiting. **On** makes every picture wait for a refresh. **Off** shows each picture at once, and a tear line can show.
+- **HDR** shows the game on an HDR screen. See [HDR](#hdr) below.
+
+**Graphics**: how the game's picture is made.
+
+- **Internal resolution** draws the game at 1 to 6 times the console's own resolution. 3× fills a 1080p screen, 4× a 1440p screen and 5× a 4K screen. The launcher picks the step that fills your screen the first time.
+- **Scaling filter** chooses how the picture is enlarged to the window: sharp, crisp or soft, each with or without smoothed edges. **F2** switches to the next filter during play, going round all six.
+- **Text and menus** sets how sharply the 2D parts are drawn above 1×.
+
+**Interface**: what is drawn over the picture.
+
+- **FPS counter** shows two rates in the top left corner: the pictures shown on the screen (amber) and the game's own frames (green). **Rates and frame times** adds a graph of the time between the last pictures, in the same colours, with faint lines at 60 and 30 a second.
+- **Button prompts** chooses the icons the game shows in its menus and messages; see [Controls](#controls).
 
 On a laptop with two graphics chips, the game asks Windows for the faster one.
 
@@ -144,7 +153,7 @@ The PlayStation 2 drew no light brighter than white, so the extra brightness com
 
 A controller works as soon as it is plugged in; its buttons are those of the PlayStation pad in the same places. If a stick drifts, raise **Controls → Stick dead zone** in the launcher, or **Stick dead zone** in the quick menu.
 
-**Button prompts** chooses the button icons the game shows in its menus and messages: **PlayStation** (Cross, Circle, Square, Triangle), **Xbox** (A, B, X, Y), **Nintendo Switch** (B, A, Y, X, in the same places as the Xbox letters' buttons) or **The game's own**. **Automatic**, the default, follows the controller in port 1 and keeps the game's own icons with a keyboard. The icons are drawn sharply at the game's resolution from Kenney's Input Prompts (CC0). Set it in the launcher's **Controls** page or the quick menu. The keyboard and mouse stand for the pad's buttons as follows.
+**Button prompts** chooses the button icons the game shows in its menus and messages: **PlayStation** (Cross, Circle, Square, Triangle), **Xbox** (A, B, X, Y), **Nintendo Switch** (B, A, Y, X, in the same places as the Xbox letters' buttons) or **The game's own**. **Automatic**, the default, follows the controller in port 1 and keeps the game's own icons with a keyboard. The icons are drawn sharply at the game's resolution from Kenney's Input Prompts (CC0). Set it in the launcher's **Interface** page or the quick menu. The keyboard and mouse stand for the pad's buttons as follows.
 
 | PlayStation button | Default keys |
 | --- | --- |
@@ -160,7 +169,7 @@ A controller works as soon as it is plugged in; its buttons are those of the Pla
 | Start | Esc |
 | Select | Tab, Backspace |
 
-Press **F1** and choose **Keys** to see or change them during play, or use **Controls → Edit keys…** in the launcher to open `keys.ini`. The function keys belong to the program: **F1** quick menu, **F2** picture look, **F5** quick save, **F8** quick load, **F9** problem report, **F11** or **Alt+Enter** fullscreen. On a controller, hold Select and press Start for the quick menu.
+Press **F1** and choose **Keys** to see or change them during play, or use **Controls → Edit keys…** in the launcher to open `keys.ini`. The function keys belong to the program: **F1** quick menu, **F2** next scaling filter, **F5** quick save, **F8** quick load, **F9** problem report, **F11** or **Alt+Enter** fullscreen. On a controller, hold Select and press Start for the quick menu.
 
 ## Known limitations
 

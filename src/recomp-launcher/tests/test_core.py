@@ -20,8 +20,9 @@ import recomp_profile  # noqa: E402
 import test_profile  # noqa: E402
 
 SOURCES = ["core/layout.cpp", "core/move.cpp", "core/build.cpp", "tests/core/test_core.cpp"]
-SETTINGS = ["core/settings.cpp", "tests/core/test_settings.cpp"]
-COMMANDS = ["core/settings.cpp", "core/command.cpp", "tests/core/test_command.cpp"]
+SETTINGS = ["core/settings.cpp", "core/toml.cpp", "tests/core/test_settings.cpp"]
+COMMANDS = ["core/settings.cpp", "core/toml.cpp", "core/command.cpp", "tests/core/test_command.cpp"]
+FILES = ["core/settings.cpp", "core/toml.cpp", "tests/core/test_files.cpp"]
 
 
 def wsl_path(path: Path) -> str:
@@ -46,7 +47,7 @@ def oracle_profile(profile):
 def settings_folders(temp):
     """A folder of generated headers for each made-up profile."""
     folders = []
-    for n, make in enumerate((test_profile.example, test_profile.with_display_option)):
+    for n, make in enumerate((test_profile.example, test_profile.with_other_tabs)):
         profile = recomp_profile.check(make())
         folder = Path(temp) / f"profile{n}"
         folder.mkdir()
@@ -276,6 +277,25 @@ class CoreTests(unittest.TestCase):
                 result = subprocess.run(["wsl.exe", "-d", os.environ["RECOMP_LAUNCHER_WSL"], "--", "bash", "-c", script],
                                         capture_output=True, text=True, env={**os.environ, "MSYS_NO_PATHCONV": "1"})
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get("RECOMP_LAUNCHER_CXX") and sys.platform == "win32", "RECOMP_LAUNCHER_CXX is not set")
+    def test_files_windows(self):
+        with tempfile.TemporaryDirectory() as temp:
+            program = Path(temp) / "test_files.exe"
+            subprocess.run([os.environ["RECOMP_LAUNCHER_CXX"], "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-static",
+                            "-Icore", *FILES, "-o", str(program)], cwd=ROOT, check=True)
+            result = subprocess.run([str(program)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(" 0 failed", result.stdout)
+
+    @unittest.skipUnless(os.environ.get("RECOMP_LAUNCHER_WSL") and sys.platform == "win32", "RECOMP_LAUNCHER_WSL is not set")
+    def test_files_linux_in_wsl(self):
+        script = (f"set -e; cd '{wsl_path(ROOT)}'; t=$(mktemp -d); g++ -std=c++20 -O1 -Wall -Wextra -Werror -Icore "
+                  f"{' '.join(FILES)} -o $t/test_files; $t/test_files; rm -rf $t")
+        result = subprocess.run(["wsl.exe", "-d", os.environ["RECOMP_LAUNCHER_WSL"], "--", "bash", "-c", script],
+                                capture_output=True, text=True, env={**os.environ, "MSYS_NO_PATHCONV": "1"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(" 0 failed", result.stdout)
 
     @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("g++"), "not on Linux with g++")
     def test_linux(self):

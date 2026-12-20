@@ -123,7 +123,7 @@ int usage() {
                  "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n] [--frame-at n]...\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
-                 "              [--save-state frame:file] [--load-state file|newest] [--quick-dir dir] [--widescreen] [--ultrawide] [--screen-aspect w:h]\n"
+                 "              [--save-state frame:file]... [--load-state file|newest] [--quick-dir dir] [--widescreen] [--ultrawide] [--screen-aspect w:h]\n"
                  "              [--no-motion-blur] [--free-camera] [--no-free-camera] [--patches file]\n"
                  "              [--record file] [--no-record] [--replay file [--replay-continue]] [--rtc seconds] [--game-dir dir]\n");
     return 2;
@@ -919,8 +919,7 @@ int main(int argc, char **argv) {
             const std::string spec = argv[++i];
             const auto colon = spec.find(':');
             if (colon == std::string::npos) return usage();
-            ps2::g_options.save_state_frame = std::strtoull(spec.substr(0, colon).c_str(), nullptr, 10);
-            ps2::g_options.save_state_path = spec.substr(colon + 1);
+            ps2::g_options.save_states.emplace_back(std::strtoull(spec.substr(0, colon).c_str(), nullptr, 10), spec.substr(colon + 1));
         }
         else if (a == "--load-state" && i + 1 < argc) load_path = argv[++i];
         else if (a == "--record" && i + 1 < argc) ps2::g_options.record_path = argv[++i];

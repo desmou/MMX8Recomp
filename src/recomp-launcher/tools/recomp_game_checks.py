@@ -73,8 +73,7 @@ def linux_program(names=None):
     default what the check looks for), its size and the mark."""
     raw = io.BytesIO()
     with zipfile.ZipFile(raw, "w") as archive:
-        for name in names if names is not None else (*package.LINUX_SCRIPTS, *package.SCRIPTS, "README.md",
-                                                       "Notices/linux-launcher.txt"):
+        for name in names if names is not None else package.linux_carried_names():
             archive.writestr(name, "x")
     elf = bytearray(64)
     elf[:4] = b"\x7fELF"
@@ -119,15 +118,19 @@ class SharedLauncherCopy(unittest.TestCase):
             self.assertTrue(package.launcher_allowed(name), name)
 
     def test_release_scripts_are_the_shared_tools(self):
+        # (a bundle console's game keeps no list of public files for the history check to hold each commit to)
         for script, tool in (("package.py", "recomp_package"), ("update_tools.py", "recomp_updates"),
                              ("check_release.py", "recomp_release_check"), ("check_history.py", "recomp_history"),
                              ("launcher_icon.py", "recomp_icon")):
+            if (package.BUNDLE or package.TREE) and script == "check_history.py":
+                continue
             text = (ROOT / "release" / script).read_text(encoding="utf-8")
             self.assertTrue(text.endswith(f'from shared_launcher import adopt\n\nadopt(__name__, "{tool}")\n'), script)
             self.assertLess(len(text.splitlines()), 15, script)
         # What games kept of their own launchers before it was shared, and the version 1 installer and Linux script.
         for name in ("release/LauncherWin.cpp", "release/LauncherView.cpp", "release/install_windows.ps1",
-                     "release/launcher_linux.sh", "tests/shared_launcher_files.py", "tests/windows_install.ps1"):
+                     "release/launcher_linux.sh", "tests/shared_launcher_files.py", "tests/windows_install.ps1",
+                     "launcher/LauncherWin.cpp", "launcher/LauncherLinux.cpp", "launcher/package.py"):
             self.assertFalse((ROOT / name).exists(), name)
 
 
@@ -141,7 +144,11 @@ class SharedProfile(unittest.TestCase):
         self.assertEqual(package.WINDOWS_EXE, f"{profile['files']}-Windows-x64.exe")
         self.assertEqual(package.LINUX_LAUNCHER, profile["id"])
         console = recomp_profile.console(profile)
-        self.assertTrue((ROOT / console["keys_template"]).is_file(), console["keys_template"])
+        if console["keys_template"]:  # (a console whose game keeps its keys in its own settings has none)
+            template = console.get("support_files", {}).get(console["keys_template"], console["keys_template"])
+            self.assertTrue((ROOT / template).is_file(), template)
+        for name in console.get("support_files", {}).values():
+            self.assertTrue((ROOT / name).is_file(), name)
 
     def test_headers(self):
         for write in (recomp_profile.header, recomp_profile.linux_header, recomp_profile.settings_header,
@@ -174,13 +181,24 @@ class SharedRecompLauncher(unittest.TestCase):
     def test_programs_and_steps(self):
         self.assertEqual(self.profile["format"], 1)
         programs = [package.WINDOWS_EXE, package.LINUX_LAUNCHER]
-        self.assertEqual(self.profile["start"], {"program": programs, "args": ["--play"]})
         prepare = self.profile["prepare"]
         self.assertEqual(prepare["program"], programs)
         discs = [d["name"] for d in recomp_profile.discs(GAME)]
         self.assertEqual([i["id"] for i in self.profile["inputs"]], discs)
-        self.assertEqual(prepare["args"], ["--prepare-content"] + [f"--{name}={{input:{name}}}" for name in discs])
-        self.assertIs(prepare["keeps_copy"], True)
+        if self.console["kept_disc"]:  # (setup keeps a copy of the disc, and Play needs none)
+            self.assertEqual(self.profile["start"], {"program": programs, "args": ["--play"]})
+            self.assertEqual(prepare["args"], ["--prepare-content"] + [f"--{name}={{input:{name}}}" for name in discs])
+            self.assertIs(prepare["keeps_copy"], True)
+        else:  # (the game reads its discs while it runs: each step is given them, the chosen one first, in the inputs' order)
+            given = [f"--{'game' if n == 0 else 'other-disc'}={{input:{name}}}" for n, name in enumerate(discs)]
+            each = [f"--disc={{input:{name}}}" for name in discs]
+            self.assertIn(prepare["args"][1:], (given, each))
+            self.assertEqual(prepare["args"][0], "--prepare-content")
+            self.assertEqual(self.profile["start"], {"program": programs, "args": ["--play", *prepare["args"][1:]]})
+            self.assertNotIn("keeps_copy", prepare)
+            for name, entry in zip(discs, self.profile["inputs"]):
+                required = next(d["required"] for d in recomp_profile.discs(GAME) if d["name"] == name)
+                self.assertEqual(entry.get("optional", False), not required, name)
         for step in ("start", "prepare"):
             self.assertEqual(check_release.first_program(self.profile[step]["program"], "windows"), package.WINDOWS_EXE)
             self.assertEqual(check_release.first_program(self.profile[step]["program"], "linux"), package.LINUX_LAUNCHER)
@@ -193,13 +211,18 @@ class SharedRecompLauncher(unittest.TestCase):
         for path in done:
             self.assertRegex(path, prefix)
         ready = self.console["ready"]
-        both = [f for f in ready["windows"] if f in ready["linux"]]
-        self.assertEqual([path.split(f"/{region}/", 1)[1] for path in done],
-                         ["ready"] + [recomp_profile._template_text(f, GAME, "ready") for f in both])
+        both = [recomp_profile._template_text(f, GAME, "ready") for f in ready["windows"] if f in ready["linux"]]
+        kept = recomp_profile._template_text(self.console["done_kept"], GAME, "done_kept")
+        if kept:
+            self.assertIn(kept, both)
+        # (a game that reads its disc while it runs keeps no copy: the marker alone)
+        self.assertEqual([path.split(f"/{region}/", 1)[1] for path in done], ["ready", kept] if kept else ["ready"])
         self.assertEqual(self.profile["prepare"]["done"], package.done_paths(self.profile["prepare"]["done"][0].split("/")[2]))
 
     def test_folders_and_saves_are_the_players_files(self):
+        # (a mod's folder, below the player's, holds its keys.ini and quick saves: the player's too)
         player = {recomp_profile._template_text(name, GAME, "player_files") for name in self.console["player_files"]}
+        player |= {edition["folder"] for edition in recomp_profile.editions(GAME)}
         self.assertEqual(self.profile["folders"]["game"], [{"path": "{data}/Installations"}])
         self.assertEqual(self.profile["folders"]["logs"], [{"path": "{data}/logs"}])
         for entry in self.profile["folders"]["saves"]:
@@ -226,16 +249,33 @@ class SharedPackages(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.source = package.approved_source(ROOT, worktree=True)
+        cls.source = package.game_source(ROOT, worktree=True)
         cls.build, cls.version = package.release_version(cls.source)
         cls.icon = package.launcher_art(None)[0][0]
-        cls.payload, cls.revision = package.support_payload(cls.source, cls.version, cls.icon)
-        cls.linux = package.linux_payload(cls.source, cls.version, cls.icon)
+        cls.zip = None
+        if package.BUNDLE:  # (made by the game's source_bundle from the working tree, and checked as the packager does)
+            with tempfile.TemporaryDirectory() as tmp:
+                cls.zip = package.source_zip(tmp)
+        cls.payload, cls.revision = package.support_payload(cls.source, cls.version, cls.icon, cls.zip)
+        cls.linux = package.linux_payload(cls.source, cls.version, cls.icon, cls.zip)
 
     def test_only_text_and_the_icon(self):
         icon = f"{package.TRANSLATOR}/assets/icon.ico"
+        if package.TREE:  # (the carried files as Git keeps them, CRLF and the toolkit's pictures included; never a disc)
+            documents = set(package.player_documents(self.source, self.version))
+            for payload in (self.payload, self.linux):
+                for name, data in payload.items():
+                    self.assertTrue(package.tree_carried(name) or name in documents or name.startswith("Notices/"), name)
+                    self.assertNotIn(Path(name).suffix.lower(), package.TREE_REFUSED, name)
+                    self.assertLessEqual(len(data), 2 << 20, name)
+                self.assertLess(sum(map(len, payload.values())), 12_000_000)
+            return
         for payload in (self.payload, self.linux):
-            self.assertEqual(payload[icon], self.icon)
+            if package.BUNDLE:
+                self.assertEqual(payload["source.zip"], self.zip)
+                payload = {name: data for name, data in payload.items() if name != "source.zip"}
+            else:
+                self.assertEqual(payload[icon], self.icon)
             for name, data in payload.items():
                 self.assertFalse(package.PRIVATE_PARTS.intersection(Path(name).parts), name)
                 self.assertLess(len(data), 2_000_000, name)
@@ -248,9 +288,24 @@ class SharedPackages(unittest.TestCase):
             self.assertLess(sum(map(len, payload.values())), 12_000_000)
 
     def test_has_what_setup_runs(self):
-        documents = ("README.md", "THIRD_PARTY.md", "LICENSE", f"release/notes-{self.version}.md", *GAME.get("documents", []))
+        documents = ("README.md", *(() if package.TREE else ("THIRD_PARTY.md",)), "LICENSE",
+                     f"release/notes-{self.version}.md", *GAME.get("documents", []))
         translator = [f"{package.TRANSLATOR}/{name}" for name in ("CMakeLists.txt", "LICENSE", "scripts/port.sh",
                                                                    "scripts/setup.sh")]
+        if package.TREE:  # (the build's own files, whole)
+            translator = [name for name in self.source if package.tree_carried(name)
+                          and any(name == s or name.startswith(s + "/") for s in GAME["build_sources"])]
+            self.assertTrue(translator)
+        if package.BUNDLE:
+            translator = ["source.zip", *package.CONSOLE["support_files"]]
+            for name in package.SCRIPTS:
+                self.assertIn(name, self.payload)
+            for name in (*documents, *translator):
+                self.assertIn(name, self.payload)
+                self.assertIn(name, self.linux)
+            for name in package.LINUX_SCRIPTS:
+                self.assertIn(name, self.linux)
+            return
         for name in (*package.SCRIPTS, *documents, *translator):
             self.assertIn(name, self.payload)
             self.assertIn(name, self.linux)
@@ -259,8 +314,34 @@ class SharedPackages(unittest.TestCase):
         self.assertTrue([name for name in self.payload if name.startswith("Notices/")])
 
     def test_documents_and_the_launcher_do_not_rename_the_build_folder(self):
+        if package.BUNDLE:
+            # The build folder is named by source.zip, which holds none of the launcher, its release scripts or the tests.
+            self.assertEqual(self.revision, package.sha(self.zip))
+            bundle = package.bundle_module()
+            for name in self.source:
+                if (name.startswith((package.LAUNCHER_VENDOR + "/", "release/", "tests/", "scripts/update_launcher.py"))
+                        or name in (package.LAUNCHER_VENDOR + ".txt", "recomplauncher.json", "README.md")):
+                    self.assertFalse(bundle.built(name), f"{name} would rename the build folder")
+            with zipfile.ZipFile(io.BytesIO(self.zip)) as archive:
+                for name in archive.namelist():
+                    self.assertFalse(name.startswith((package.LAUNCHER_VENDOR + "/", "release/", "tests/")), name)
+            return
         runtime = package.runtime_files(self.source, self.icon)
         self.assertEqual(package.runtime_revision(runtime), self.revision)
+        if package.TREE:
+            # Named by the setup workers and the build's sources (build_sources), which hold none of the launcher, its
+            # release scripts, the tests or the documents.
+            inputs = (*package.SCRIPTS, *package.LINUX_SCRIPTS, *GAME["build_sources"])
+            def built(name):
+                return any(name == i or name.startswith(i + "/") for i in inputs)
+            changed = dict(self.source, **{name: self.source[name] + b"\n" for name in self.source if not built(name)})
+            self.assertEqual(package.runtime_revision(package.runtime_files(changed, self.icon)), self.revision)
+            for name in (package.SCRIPTS[0], package.LINUX_SCRIPTS[0]):
+                changed = dict(self.source, **{name: self.source[name] + b"\n"})
+                self.assertNotEqual(package.runtime_revision(package.runtime_files(changed, self.icon)), self.revision, name)
+            for name in self.source:
+                self.assertFalse(built(name) and name.startswith((package.LAUNCHER_VENDOR + "/", "release/", "tests/")), name)
+            return
         self.assertFalse([name for name in runtime if name.endswith(".md")])
         changed = dict(self.source, **{name: self.source[name] + b"\n" for name in self.source
                                        if name.startswith(package.LAUNCHER_VENDOR + "/") or name in package.LINUX_SCRIPTS
@@ -277,6 +358,8 @@ class SharedPackages(unittest.TestCase):
         records = (package.VENDORED + ".txt", package.LAUNCHER_VENDOR + ".txt")
         vendored = [name for name in self.source if name.startswith("src/") and name not in records]
         for name in vendored:
+            if (package.BUNDLE or package.TREE) and not name.startswith(package.LAUNCHER_VENDOR + "/"):
+                continue  # (the game's own source)
             if name.startswith(package.LAUNCHER_VENDOR + "/"):
                 self.assertTrue(package.launcher_allowed(name[len(package.LAUNCHER_VENDOR) + 1:]), name)
             else:
@@ -301,7 +384,7 @@ class SharedPackages(unittest.TestCase):
 class SharedLinuxArchive(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = package.approved_source(ROOT, worktree=True)
+        cls.source = package.game_source(ROOT, worktree=True)
         cls.version = package.release_version(cls.source)[1]
         cls.files = package.linux_files(cls.source, cls.version, linux_program(), b"notices")
 
@@ -327,6 +410,8 @@ class SharedLinuxArchive(unittest.TestCase):
                 package.write_tarball(first, package.LINUX_DIR, self.files)
 
 
+@unittest.skipIf(package.BUNDLE or package.TREE, "a bundle or tree console's source is what its game's files take: no list "
+                                                 "of public files")
 class SharedReleaseBoundary(unittest.TestCase):
     """approved_source and the history check on a made-up repository."""
 

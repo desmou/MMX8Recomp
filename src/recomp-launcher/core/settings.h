@@ -2,6 +2,7 @@
 // read as each choice, what the game is given, and RecompLauncher's Play words. The tables are written into game.h by
 // tools/recomp_profile.py; tests make up their own.
 #pragma once
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -9,21 +10,35 @@
 
 namespace core {
 
-// The launcher's pages, numbered as launcher_view::Page numbers them.
-enum Page : int { Home, Display, Picture, Game, Controls, Build };
+// The launcher's pages, numbered as launcher_view::Page numbers them: Home, the settings tabs every recomp shares, Build.
+enum Page : int { Home, Gameplay, Controls, Display, Graphics, Audio, Interface, Accessibility, Build };
 
 enum class Store {
     Keys,      // a line of the game's own settings file (PlayStation 2: keys.ini), which the game reads itself
     Launcher,  // a line of launcher.ini, given to the game as arguments when it starts
+    File,      // a value of one of the console's files (core/toml.h: TOML, or INI for a name ending in .ini), which
+               // the game reads itself
+};
+
+// A value of one of the console's files (Store::File): the file's name, the value's path (core/toml.h) and a TOML
+// literal. In a choice's `match`, a literal starting with ! holds when the value is anything else.
+struct Assign {
+    std::string_view file, path, literal;
 };
 
 struct Choice {
     std::string_view label;    // what the list shows (UTF-8)
     std::string_view value;    // what is written: "on", "120", "sharp_edges", "-1"
     std::string_view reads;    // other words read as this choice, '|' between them, compared as squash() makes them
-    std::string_view args;     // Launcher: what the game is given for it, '|' between arguments ("--fullscreen")
-    std::string_view feature;  // Launcher: an entry of --features ("smooth_motion=2")
+    std::string_view args;     // what the game is given for it, '|' between arguments ("--fullscreen")
+    std::string_view feature;  // an entry of --features ("smooth_motion=2")
     std::string_view play;     // RecompLauncher's words for it, '|' between them; "--x" alone is a whole argument
+    // Store::File:
+    std::string_view literal;          // what is written at the setting's key (empty: the value, as the setting writes it)
+    std::span<const Assign> sets = {};  // what is written instead, when it is chosen (several values, in order)
+    std::span<const Assign> match = {}; // the values that make it this choice: the choice whose conditions all hold
+                                        // and are the most wins, before the setting's key is read
+    bool hidden = false;               // not in the list until a file says it
 };
 
 // Numbers that are not one of the choices but are read all the same, and shown as an added choice.
@@ -33,6 +48,9 @@ struct Other {
     int digits = 0;            // at most this many digits (0: the number is read as atoi does, from the start)
     std::string_view suffix;   // taken off the end before reading ("nits")
     std::string_view label;    // the added choice's label, {} for the number ("{} fps")
+    int play_most = 0;         // RecompLauncher's --name=N takes such a number up to this (0: only the choices)
+    std::span<const Assign> sets = {};  // (a File setting) written before the number itself, as a mod it needs turned on
+    int floor = 0;             // a number below it, or a text atoi reads as one, is read as it (0: none)
 };
 
 enum class Automatic { None, Scale, Rate };
@@ -50,6 +68,13 @@ struct Setting {
     Automatic automatic = Automatic::None;
     bool linux_too = true;     // false: not offered on Linux
     bool play_kept = true;     // a Play option for it is written to its file (false: for that run only)
+    // Store::File:
+    std::string_view file;     // the file its key is in
+    std::string_view number;   // how a number is written, {} for it ("{}x"); a number is read only in that form
+    bool quoted = false;       // its values are TOML strings
+    std::span<const Assign> absent = {};  // the values a file that lacks them has (the game's own defaults)
+    std::string_view unchanged;  // RecompLauncher words that leave it as it is, '|' between them ("menu")
+    std::string_view moved_from;  // (a File setting) the launcher.ini key an earlier launcher kept it under (move_settings)
 };
 
 // The value each setting has: a choice's value, or an Other number as text.
@@ -73,12 +98,24 @@ struct Screen {
 
 // The index of a choice whose value is `value`, or -1.
 int choice_of(const Setting&, std::string_view value);
-// The defaults, with the Automatic ones picked for the screen (each step of the scale adds `lines` of picture).
-Values defaults(std::span<const Setting>, const Screen&, int lines);
+// The defaults, with the Automatic ones picked for the screen (each step of the scale adds `lines` of picture, from
+// `least` to `most` steps).
+Values defaults(std::span<const Setting>, const Screen&, int lines, int least = 1, int most = 6);
 // The values read from the two files; what a file does not say keeps `base` (the defaults).
 Values read(std::span<const Setting>, std::string_view keys_text, std::string_view launcher_text, const Values& base);
 // The keys file with each Keys setting that differs between `was` and `now` written.
 std::string write_keys(std::span<const Setting>, std::string text, const Values& was, const Values& now);
+// The files the settings are kept in, by name: "keys" (Store::Keys), "launcher" (launcher.ini) and the console's own.
+using Texts = std::map<std::string, std::string, std::less<>>;
+// The values read from the files; what the files do not say keeps `base` (the defaults).
+Values read(std::span<const Setting>, const Texts&, const Values& base);
+// The files with each Keys and File setting that differs between `was` and `now` written, in the table's order.
+Texts write(std::span<const Setting>, Texts, const Values& was, const Values& now);
+// The TOML literal a File setting's value is written as.
+std::string literal_of(const Setting&, std::string_view value);
+// A TOML file's text as it is compared and written: lines ending in \n, the last one too.
+std::string toml_normal(std::string_view text);
+
 // launcher.ini with each Launcher setting's line, and the other lines kept.
 // New lines end as `crlf` says (Windows writes \r\n, as its own profile functions did); a line replaced keeps its end.
 std::string write_launcher(std::span<const Setting>, std::string_view text, const Values&, bool crlf = false);
@@ -89,12 +126,21 @@ std::string label_of(const Setting&, std::string_view value);
 std::string ini_value(std::string_view text, std::string_view key);
 std::string with_ini(std::string_view text, std::string_view key, std::string_view value, bool crlf = false);
 
-// What the game is given for the Launcher settings: each chosen args, then one --features with the features joined.
+// launcher.ini without the key's lines.
+std::string without_ini(std::string_view text, std::string_view key);
+// The File settings an earlier launcher kept in launcher.ini (moved_from) go to the game's file once: a value that is one
+// of the choices, when the file says none yet (a value the choices lack, such as "as in the game's menu", leaves the file
+// as it is); the launcher.ini line goes either way. Texts as read(): "launcher" and the files. Returns whether any changed.
+bool move_settings(std::span<const Setting>, Texts& texts);
+
+// What the game is given for the settings: each chosen choice's args, then one --features with the features joined.
 std::vector<std::string> game_arguments(std::span<const Setting>, const Values&);
 
 // RecompLauncher's Play arguments applied to the values: `kept` gets what is written to the files (play_kept), `run`
 // everything, for this run. A setting the Linux launcher does not offer is passed over, its argument added to
-// `ignored`. Returns the first argument no setting knows (empty: all were known).
+// `ignored`. "--name value" is read as "--name=value". A whole argument ("--fullscreen") that the value's own choice
+// also has leaves the value as it is (fullscreen asked for, exclusive fullscreen kept). Returns the first argument no
+// setting knows (empty: all were known).
 std::string apply_play(std::span<const Setting>, std::span<const std::string> args, Values& kept, Values& run,
                        bool linux_launcher, std::vector<std::string>& ignored);
 }

@@ -18,7 +18,10 @@ fs::path utf8(const std::string& text) { return fs::path(std::u8string(text.begi
 
 bool same_place(const fs::path& a, const fs::path& b, bool windows) {
     if (a.empty() || b.empty()) return false;
-    return folded(a, windows) == folded(b, windows);
+    if (folded(a, windows) == folded(b, windows)) return true;
+    // (one folder by two names: a junction or a link on the way to one of them)
+    std::error_code ec;
+    return fs::exists(a, ec) && fs::exists(b, ec) && fs::equivalent(a, b, ec);
 }
 
 fs::path default_standard_root(const Facts& f) { return f.programs / utf8(f.app); }

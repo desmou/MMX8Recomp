@@ -2,10 +2,14 @@
 #include <windows.h>
 
 namespace launcher_view {
-enum class Page { Home, Display, Picture, Game, Controls, Build, All };
-enum Command { Home = 210, Graphics, Game, Controls, Build, Display, Picture };
+// The sidebar's pages in order: Home, the settings tabs every recomp shares (a tab with nothing on it for a game is
+// left out), then Build & updates. Each page's command is Home + its place.
+enum class Page { Home, Gameplay, Controls, Display, Graphics, Audio, Interface, Accessibility, Build, All };
+enum Command { Home = 210, Gameplay, Controls, Display, Graphics, Audio, Interface, Accessibility, Build };
 // The Controls page draws two device cards from y 132 to here; its settings start below them.
 inline constexpr int device_cards_bottom = 236;
+// Where the top of the Controls page ends: below the device cards, or below a game's table of its console's buttons.
+int controls_bottom();
 
 RECT initial_bounds(DWORD style);
 void enable_dpi();

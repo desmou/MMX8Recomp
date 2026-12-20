@@ -1,0 +1,300 @@
+{
+  "console": "saturn",
+  "system": "Sega Saturn",
+  "region": "{serial}",
+  "source": "tree",
+  "scripts_needed": [
+    "scripts/prepare_windows.ps1",
+    "scripts/build_game.py"
+  ],
+  "linux_scripts_needed": [
+    "scripts/prepare_linux.sh"
+  ],
+  "scale": [
+    1,
+    6
+  ],
+  "tool_check": "",
+  "settings_in_build": false,
+  "play_window": "bigpicture",
+  "kept_disc": "",
+  "windows_manifest": "dialog",
+  "build_action": "rebuild",
+  "saves_folder": "saves",
+  "texts": {
+    "game": "The game saves to the Saturn's backup memory (saves/backup.bin), with your save states beside it. F5 saves a state and F9 loads it.",
+    "during_play": "During play:  Esc menu  ·  F5 save state  ·  F9 load state  ·  F12 picture  ·  P pause\nF11 or Alt+Enter full screen",
+    "controls": "A controller works as soon as it is plugged in. The keys and the controller's buttons are set in the game's own menu: press Esc while playing.",
+    "controls_unlocked": "",
+    "graphics_note": "During play, Esc opens the game's menu with more settings.",
+    "build": "The game is built on this PC from your disc, and reads your disc while you play. A launcher update builds it again; Build again makes it again all the same.",
+    "build_button": "Build again"
+  },
+  "ready": {
+    "line": "{serial}",
+    "prefix": true,
+    "windows": [
+      "native/{program}.exe"
+    ],
+    "linux": [
+      "native/{program}"
+    ]
+  },
+  "keys_file": "",
+  "keys_template": "",
+  "player_files": [
+    "launcher.ini",
+    "settings.ini",
+    "saves",
+    "screenshots",
+    "pictures",
+    "picture.png",
+    "soundtrack",
+    "shaders"
+  ],
+  "disc_items": {
+    "first": {
+      "setup": [
+        "--game",
+        "{path}"
+      ],
+      "play": [
+        "--disc",
+        "{path}"
+      ]
+    },
+    "others": {
+      "setup": [
+        "--other-disc",
+        "{path}"
+      ],
+      "play": [
+        "--other-disc",
+        "{path}"
+      ]
+    }
+  },
+  "setup": {
+    "windows": [
+      "{system32}\\WindowsPowerShell/v1.0/powershell.exe",
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "{source}\\scripts/prepare_windows.ps1",
+      "--managed",
+      "{disc_setup}",
+      "--build-root",
+      "{root}",
+      {
+        "if": "again",
+        "then": [
+          "--rebuild"
+        ]
+      }
+    ],
+    "linux": [
+      "{bash}",
+      "{source}/scripts/prepare_linux.sh",
+      "--managed",
+      "{disc_setup}",
+      "--build-root",
+      "{root}",
+      {
+        "if": "again",
+        "then": [
+          "--rebuild"
+        ]
+      }
+    ]
+  },
+  "play": {
+    "windows": [
+      "{region}\\native/{program}.exe",
+      "{disc_play}",
+      "--backup",
+      "saves\\backup.bin",
+      "--settings",
+      "settings.ini",
+      "{settings}",
+      "{extra}"
+    ],
+    "linux": [
+      "{region}/native/{program}",
+      "{disc_play}",
+      "--backup",
+      "saves/backup.bin",
+      "--settings",
+      "settings.ini",
+      "{settings}",
+      "{extra}"
+    ],
+    "folder": "{user}"
+  },
+  "verify": {
+    "windows": [
+      "{region}\\native/{program}.exe",
+      "{disc_play}",
+      "--headless",
+      "--frames",
+      "600",
+      "--stats"
+    ],
+    "linux": [
+      "{region}/native/{program}",
+      "{disc_play}",
+      "--headless",
+      "--frames",
+      "600",
+      "--stats"
+    ],
+    "folder": "{region}",
+    "passed": "The game ran its first 600 frames.",
+    "failed": "The game did not run its first 600 frames",
+    "expect": [
+      "block runs: recompiled"
+    ],
+    "exit_checked": true,
+    "windows_exit_only": false
+  },
+  "environment": [
+    {
+      "name": "{env}_TOOL_CACHE",
+      "value": "{tools}"
+    },
+    {
+      "name": "SDL_AUDIODRIVER",
+      "value": "dummy",
+      "if": "no_audio"
+    }
+  ],
+  "settings": [
+    {
+      "name": "window",
+      "label": "Window mode",
+      "page": "display",
+      "slot": 0,
+      "store": "launcher",
+      "key": "fullscreen",
+      "play_kept": false,
+      "choices": [
+        {
+          "label": "Windowed",
+          "value": "0",
+          "play": "--windowed"
+        },
+        {
+          "label": "Fullscreen",
+          "value": "1",
+          "args": "--fullscreen",
+          "play": "--fullscreen"
+        }
+      ],
+      "default": "0"
+    },
+    {
+      "name": "aspect",
+      "label": "Aspect ratio",
+      "page": "display",
+      "slot": 1,
+      "store": "file",
+      "file": "settings.ini",
+      "key": "features.widescreen",
+      "moved_from": "widescreen",
+      "choices": [
+        {
+          "label": "Original (4:3)",
+          "value": "0",
+          "play": "4:3"
+        },
+        {
+          "label": "Widescreen (16:9, experimental)",
+          "value": "1",
+          "args": "--widescreen",
+          "play": "16:9"
+        }
+      ],
+      "default": "0"
+    },
+    {
+      "name": "vsync",
+      "label": "VSync",
+      "page": "display",
+      "slot": 3,
+      "store": "file",
+      "file": "settings.ini",
+      "key": "features.display_vsync",
+      "choices": [
+        {
+          "label": "Off",
+          "value": "0",
+          "play": "off"
+        },
+        {
+          "label": "On",
+          "value": "1",
+          "play": "on"
+        }
+      ],
+      "default": "0"
+    },
+    {
+      "name": "scaling",
+      "label": "Scaling",
+      "page": "display",
+      "slot": 4,
+      "store": "file",
+      "file": "settings.ini",
+      "key": "features.display_scaling",
+      "unchanged": [
+        "menu"
+      ],
+      "choices": [
+        {
+          "label": "Sharp",
+          "value": "0",
+          "play": "sharp"
+        },
+        {
+          "label": "Whole pixels",
+          "value": "1",
+          "play": "whole"
+        },
+        {
+          "label": "Smooth",
+          "value": "2",
+          "play": "smooth"
+        }
+      ],
+      "default": "0"
+    }
+  ],
+  "game_settings": null,
+  "files": [
+    {
+      "name": "settings.ini",
+      "path": "{user}/settings.ini",
+      "create": false,
+      "text": ""
+    }
+  ],
+  "folders_made": [
+    "saves"
+  ],
+  "renamed": [],
+  "legacy_linux_tools": "",
+  "linux_usage": {
+    "play": "[--fullscreen|--windowed] [--aspect=4:3|16:9] [--scaling=sharp|whole|smooth] [--vsync=off|on] [...]",
+    "kept": "start the game; a setting given here is kept in settings.ini, the window mode only for this run",
+    "verify": "run the game's first 600 frames without a window, as setup does at the end",
+    "keys": "",
+    "end": "--portable keeps the game and saves in a Data folder beside this program. In play, Esc opens the game's menu\n(the picture, the sound, the keys and gamepads), F11 switches full screen, F5 and F9 save and load a state.\n",
+    "folders": "Game:          {region}\nSaves:         {user}/saves\nSettings:      {user}/settings.ini\nLogs:          {logs}\n"
+  },
+  "done_kept": "",
+  "support_files": {},
+  "ansi_paths": true,
+  "home_serial_y": 381
+}

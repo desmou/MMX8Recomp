@@ -22,8 +22,8 @@
     "label": "Download build tools and build the game from your disc",
     "keeps_copy": true,
     "done": [
-      "{data}/Installations/bc52334e3f19d12a/SLUS-20960/ready",
-      "{data}/Installations/bc52334e3f19d12a/SLUS-20960/games/mmx8/disc.iso"
+      "{data}/Installations/50a366de2c643a05/SLUS-20960/ready",
+      "{data}/Installations/50a366de2c643a05/SLUS-20960/games/mmx8/disc.iso"
     ]
   },
   "saves": ["{data}/Memory Cards/mmx8.ps2", "{data}/keys.ini"],
@@ -59,7 +59,7 @@
     },
     {
       "id": "scale",
-      "label": "Resolution",
+      "label": "Internal resolution",
       "group": "Display",
       "help": "How many times the console's own resolution the game is drawn at. 5× fills a 4K screen.",
       "in": "args",
@@ -102,7 +102,7 @@
     },
     {
       "id": "look",
-      "label": "Picture look",
+      "label": "Scaling filter",
       "group": "Picture",
       "help": "How the picture is enlarged to the window. F2 steps through the looks during play.",
       "in": "args",

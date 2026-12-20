@@ -25,15 +25,18 @@
 #include "channel.h"
 #include "command.h"
 #include "game_commands.h"
+#include "game_discs.h"
 #include "game_linux.h"
 #include "game_settings.h"
 #include "layout.h"
 #include "linux_assets.h"
 #include "move.h"
 #include "settings.h"
+#include "toml.h"
 #include "zip.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
@@ -45,6 +48,7 @@
 #include <functional>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -104,6 +108,39 @@ core::ReadyRule ready_rule() { return {game::commands::ready_line, game::command
 bool ready(const fs::path& build) { return !build.empty() && core::ready(build, ready_rule()); }
 fs::path playable() { return ready(region) ? region : fs::path{}; }
 
+// The mod a ready build is (game::art::editions, named by its ready marker's second line), or nullptr for the disc itself.
+const game::art::Edition* edition_of(const fs::path& where) {
+    if (!ready(where)) return nullptr;
+    const auto id = core::ready_edition(where);
+    for (const auto& edition : game::art::editions)
+        if (id == edition.id) return &edition;
+    return nullptr;
+}
+// Where the game keeps keys.ini and its quick saves: the player's folder, or a mod's own folder in it.
+fs::path game_data(const fs::path& build) {
+    const auto edition = edition_of(build);
+    return edition ? user / edition->folder : user;
+}
+// A mod's xdelta patch, which setup applies to the disc (only with editions).
+bool is_patch(const fs::path& file) {
+    if (game::art::editions.empty()) return false;
+    auto extension = file.extension().string();
+    for (auto& c : extension) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return extension == ".xdelta";
+}
+// The disc a patch goes on: the build of the disc itself that an installation kept, else none (the player gives it).
+fs::path patch_base() {
+    for (const auto& where : {region, previous})
+        if (ready(where) && !edition_of(where)) return where;
+    return {};
+}
+// The edition `build` is: where its keys.ini and quick saves are, and its memory card.
+void edition(core::Context& c, const fs::path& build) {
+    const auto mod = edition_of(build);
+    c.values["game_data"] = (mod ? user / mod->folder : user).string();
+    c.values["memory_card"] = mod ? mod->memory_card : game::art::memory_card;
+}
+
 core::Context context(bool no_audio = false) {
     core::Context c;
     for (auto [name, path] : {std::pair{"source", &source}, {"root", &root}, {"region", &region}, {"user", &user},
@@ -113,8 +150,14 @@ core::Context context(bool no_audio = false) {
     c.values["bash"] = bash.empty() ? "/bin/bash" : bash.string();
     c.values["title"] = GAME_TITLE;
     c.values["env"] = GAME_ENV;
+    c.values["logs"] = layout.logs.string();
+    if (!previous.empty()) {
+        c.values["previous"] = previous.string();
+        c.flags.insert("previous");
+    }
     if (managed) c.flags.insert("managed");
     if (no_audio || env(GAME_ENV "_NO_AUDIO") == "1") c.flags.insert("no_audio");
+    edition(c, region);
     return c;
 }
 // The variables the setup worker and the game read (the console's "environment"), set in this process for its children.
@@ -150,6 +193,7 @@ void paths() {
     facts.managed = env("RECOMPLAUNCHER") == "1" || !library.empty();
     facts.managed_data = library;
     facts.test_data = env(GAME_ENV "_DATA");
+    facts.legacy_tools = game::commands::legacy_linux_tools;
     layout = core::decide(facts);
     managed = layout.mode == core::Mode::Managed;
     standalone = layout.mode == core::Mode::Standalone;
@@ -249,8 +293,16 @@ void unpack_support() {
 
 // ---- Settings: keys.ini (the game's quick menu writes the same lines) and launcher.ini ----
 
-fs::path keys_file() { return user / std::string(game::commands::keys_file); }
+fs::path keys_file() { return core::fill(game::commands::keys_file, context()); }
 fs::path launcher_file() { return user / "launcher.ini"; }
+fs::path file_path(const game::commands::File& f) { return core::fill(f.path, context()); }
+constexpr bool kept_in(core::Store store) {
+    for (const auto& s : game::settings)
+        if (s.store == store) return true;
+    return false;
+}
+// The settings wait for the build when the build holds them (settings_in_build), and otherwise for an installation.
+bool settings_locked() { return game::commands::settings_in_build ? !ready(region) : standalone; }
 // A first start picks the resolution that fills the screen, and made pictures only on a screen that refreshes at one of
 // the offered rates (core::defaults).
 core::Screen screen() {
@@ -261,11 +313,18 @@ core::Screen screen() {
     return {mode->w, mode->h, int(mode->refresh_rate + 0.5f)};
 }
 core::Values plain() { return core::defaults(table, {}, game::art::picture_lines); }
-core::Values automatic() { return core::defaults(table, screen(), game::art::picture_lines); }
+core::Values automatic() { return core::defaults(table, screen(), game::art::picture_lines, game::scale_least, game::scale_most); }
 core::Values parse(const std::string& keys) { return core::read(table, keys, read_file(launcher_file()), plain()); }
 std::string keys_text() {
     auto text = read_file(keys_file());
     if (!text.empty()) return text;
+    if (game_data(region) != user) {  // a mod's first settings are the disc's, as they are
+        text = read_file(user / "keys.ini");
+        if (!text.empty()) {
+            write_file(keys_file(), text);
+            return text;
+        }
+    }
     unpack_support();
     text = read_file(source / std::string(game::commands::keys_template));
     if (text.empty()) throw std::runtime_error("The launcher's files are incomplete. Open the launcher again to restore them.");
@@ -273,19 +332,132 @@ std::string keys_text() {
     write_file(keys_file(), text);
     return text;
 }
+// The game's TOML files as they are, or as a missing one starts; one the console makes (create) is written once the game
+// is built, with the values picked for this screen (Automatic), as the Windows launcher does.
+core::Texts file_texts() {
+    core::Texts texts;
+    for (const auto& f : game::commands::files) {
+        auto text = read_file(file_path(f));
+        texts[std::string(f.name)] = text.empty() ? std::string(f.text) : text;
+    }
+    return texts;
+}
+void make_files() {
+    if (game::commands::settings_in_build && !ready(region)) return;
+    std::error_code ec;
+    std::optional<core::Values> values;
+    for (const auto& f : game::commands::files) {
+        if (!f.create || fs::exists(file_path(f), ec)) continue;
+        if (!values) values = automatic();
+        std::string text(f.text);
+        for (size_t i = 0; i < table.size(); ++i)
+            if (table[i].store == core::Store::File && table[i].file == f.name && table[i].automatic != core::Automatic::None)
+                text = core::file_set(f.name, text, table[i].key, core::literal_of(table[i], values->value[i]));
+        write_file(file_path(f), text);
+    }
+}
+// Settings an earlier launcher kept in launcher.ini that the game's own file holds now (moved_from): moved there once,
+// the value already in the game's file kept.
+void move_settings() {
+    bool any = false;
+    for (const auto& s : game::settings) any = any || !s.moved_from.empty();
+    if (!any || standalone) return;
+    auto texts = file_texts();
+    texts["launcher"] = read_file(launcher_file());
+    if (texts["launcher"].empty() || !core::move_settings(table, texts)) return;
+    for (const auto& f : game::commands::files)
+        if (texts[std::string(f.name)] != read_file(file_path(f))) write_file(file_path(f), texts[std::string(f.name)]);
+    write_file(launcher_file(), texts["launcher"]);
+}
 core::Values current_settings() {
-    auto text = read_file(keys_file());
-    return text.empty() ? core::read(table, "", read_file(launcher_file()), automatic()) : parse(text);
+    if (game::commands::settings_in_build && !ready(region)) return plain();
+    move_settings();
+    make_files();
+    auto texts = file_texts();
+    auto keys = read_file(keys_file());
+    if (keys.empty() && game_data(region) != user) keys = read_file(user / "keys.ini");
+    texts["keys"] = keys;
+    texts["launcher"] = read_file(launcher_file());
+    return core::read(table, texts, keys.empty() && kept_in(core::Store::Keys) ? automatic() : plain());
+}
+void save_files(const core::Values& wanted) {
+    make_files();
+    auto texts = file_texts();
+    auto was = core::read(table, texts, plain());
+    bool changed = false;
+    for (size_t i = 0; i < table.size(); ++i)
+        if (table[i].store == core::Store::File && wanted.value[i] != was.value[i]) changed = true;
+    if (!changed) return;
+    auto out = core::write(table, texts, was, wanted);
+    for (const auto& f : game::commands::files) {
+        // (a TOML file as the runtime writes it; an INI file, as the game does, line by line)
+        auto text = core::ini_file(f.name) ? out[std::string(f.name)] : core::toml_normal(out[std::string(f.name)]);
+        if (text != read_file(file_path(f))) write_file(file_path(f), text);
+    }
 }
 void save_settings(const core::Values& wanted) {
-    auto text = keys_text();
-    auto was = parse(text);
-    bool keys = false, launcher = false;
-    for (size_t i = 0; i < table.size(); ++i)
-        if (wanted.value[i] != was.value[i]) (table[i].store == core::Store::Keys ? keys : launcher) = true;
-    if (keys) write_file(keys_file(), core::write_keys(table, text, was, wanted));
-    if (launcher) write_file(launcher_file(), core::write_launcher(table, read_file(launcher_file()), wanted));
+    if (kept_in(core::Store::Keys) || kept_in(core::Store::Launcher)) {
+        // (a console with no keys.ini keeps its launcher's own settings in launcher.ini alone)
+        auto text = kept_in(core::Store::Keys) ? keys_text() : std::string();
+        auto was = parse(text);
+        bool keys = false, launcher = false;
+        for (size_t i = 0; i < table.size(); ++i)
+            if (wanted.value[i] != was.value[i] && table[i].store != core::Store::File)
+                (table[i].store == core::Store::Keys ? keys : launcher) = true;
+        if (keys) write_file(keys_file(), core::write_keys(table, text, was, wanted));
+        if (launcher) write_file(launcher_file(), core::write_launcher(table, read_file(launcher_file()), wanted));
+    }
+    if (kept_in(core::Store::File)) save_files(wanted);
 }
+// Folders an earlier release named otherwise take their new names; then the folders the game expects are made.
+void player_folders() {
+    std::error_code ec;
+    for (const auto& r : game::commands::renamed)
+        if (!fs::exists(user / std::string(r.to), ec) && fs::is_directory(user / std::string(r.from), ec))
+            fs::rename(user / std::string(r.from), user / std::string(r.to), ec);
+    for (auto folder : game::commands::folders_made) fs::create_directories(user / std::string(folder));
+}
+// ---- Discs a game reads while it runs (game_discs.h): kept in launcher.ini, or given by RecompLauncher for a run ----
+
+constexpr bool discs_in_play = game_discs::in_play;
+core::disc::Chosen run_discs;
+bool run_discs_given = false;
+core::disc::Chosen kept_discs() { return run_discs_given ? run_discs : game_discs::kept(read_file(launcher_file())); }
+void keep_discs(const core::disc::Chosen& discs) {
+    if (!discs_in_play || run_discs_given || standalone) return;
+    auto text = read_file(launcher_file());
+    auto now = game_discs::keep(text, discs, false);
+    if (now != text) write_file(launcher_file(), now);
+}
+bool have_disc() { return !discs_in_play || game_discs::there(kept_discs().chosen); }
+core::disc::Given discs_given(const fs::path& chosen) {
+    auto whole = [](const fs::path& f) { return fs::absolute(f).string(); };
+    return game_discs::given(kept_discs(), chosen, whole, whole);
+}
+// RecompLauncher's words for discs: --game= (or the first --disc=) the image chosen, any other --disc= or --other-disc=
+// one added by hand (an empty one, an optional input not given, is passed over). The rest are left for the settings.
+std::vector<std::string> take_discs(const std::vector<std::string>& args) {
+    std::vector<std::string> rest;
+    for (const auto& arg : args) {
+        const bool game = arg.rfind("--game=", 0) == 0, disc = arg.rfind("--disc=", 0) == 0, other = arg.rfind("--other-disc=", 0) == 0;
+        if (!discs_in_play || !(game || disc || other)) { rest.push_back(arg); continue; }
+        run_discs_given = true;
+        fs::path image = arg.substr(arg.find('=') + 1);
+        if (image.empty()) continue;
+        image = fs::absolute(image);
+        if ((game || disc) && run_discs.chosen.empty()) run_discs.chosen = image;
+        else run_discs.by_hand.push_back(image);
+    }
+    return rest;
+}
+// A setup from a disc the player chose: kept as the installation's disc first (with those added by hand).
+void choose_disc(const fs::path& image) {
+    if (!discs_in_play) return;
+    auto discs = kept_discs();
+    discs.chosen = fs::absolute(image);
+    keep_discs(discs);
+}
+
 int setting_index(std::string_view name) {
     for (size_t i = 0; i < table.size(); ++i)
         if (table[i].name == name) return int(i);
@@ -294,12 +466,18 @@ int setting_index(std::string_view name) {
 
 // ---- Programs: the setup worker and the game ----
 
-std::vector<std::string> setup(const fs::path& input, bool reuse) {
+std::vector<std::string> setup(const fs::path& input, bool reuse, bool again = false, const fs::path& patch = {}) {
     unpack_support();
     auto c = context();
     c.values["input"] = fs::absolute(input).string();
+    if (!patch.empty()) {  // a mod's patch, which setup applies to that disc
+        c.values["patch"] = fs::absolute(patch).string();
+        c.flags.insert("patch");
+    }
     if (ready(region)) c.flags.insert("built");
     if (reuse) c.flags.insert("reuse");
+    if (again) c.flags.insert("again");
+    if (discs_in_play) c.lists["disc_setup"] = discs_given(input).setup;
     return core::expand(game::commands::setup_linux, c);
 }
 std::vector<std::string> extra_arguments() {
@@ -314,12 +492,25 @@ std::vector<std::string> game_command(bool verify, const core::Values* run = nul
     if (selected.empty()) throw std::runtime_error("Set the game up from your " GAME_DISC " disc image first.");
     auto c = context(verify);
     c.values["region"] = selected.string();
+    edition(c, selected);
     if (!verify) {
-        for (auto folder : game::commands::folders_made) fs::create_directories(user / std::string(folder));
-        keys_text();
+        fs::create_directories(game_data(selected));
+        player_folders();
+        if (kept_in(core::Store::Keys)) keys_text();
+        make_files();
     }
     c.lists["settings"] = core::game_arguments(table, run ? *run : current_settings());
     c.lists["extra"] = extra_arguments();
+    if (discs_in_play) {
+        const auto chosen = kept_discs().chosen;
+        if (!game_discs::there(chosen)) throw std::runtime_error("Choose the image of your " GAME_DISC " disc: the game reads it while you play.");
+        auto given = discs_given(chosen);
+        for (const auto& [name, value] : given.environment) {
+            if (value.empty()) unsetenv(name.c_str());
+            else setenv(name.c_str(), value.c_str(), 1);
+        }
+        c.lists["disc_play"] = given.play;
+    }
     return verify ? core::expand(game::commands::verify_linux, c) : core::expand(game::commands::play_linux, c);
 }
 fs::path game_folder(bool verify) {
@@ -459,9 +650,13 @@ std::string setup_failure() {
 
 // ---- Commands ----
 
-int prepare_content(const std::vector<std::string>& args) {
+int prepare_content(const std::vector<std::string>& given) {
     fs::path image;
-    if (args.size() == 2 && args[1].rfind("--game=", 0) == 0) image = args[1].substr(7);
+    auto args = take_discs(given);
+    if (discs_in_play) {
+        if (args.size() != 1) throw std::runtime_error("Use --prepare-content --game=PATH.");
+        image = run_discs.chosen;
+    } else if (args.size() == 2 && args[1].rfind("--game=", 0) == 0) image = args[1].substr(7);
     else if (args.size() != 1) throw std::runtime_error("Use --prepare-content --game=PATH.");
     if (image.empty() && ready(region)) {
         std::puts("progress 1 Already built");
@@ -469,12 +664,21 @@ int prepare_content(const std::vector<std::string>& args) {
         prune();
         return 0;
     }
-    const auto kept = fs::is_regular_file(region / GAME_GAME_DIR "/disc.iso") ? region : previous;
+    const auto kept = discs_in_play ? fs::path{} : fs::is_regular_file(core::fill(game::commands::kept_disc, context())) ? region : previous;
     if (image.empty() && kept.empty())
         throw std::runtime_error("Linux setup: The disc image this installation kept is gone. Choose your " GAME_DISC " disc image again.");
+    fs::path patch, base = kept;
+    if (is_patch(image)) {  // a mod's patch goes on the disc's own build an installation kept
+        patch = image;
+        image.clear();
+        base = patch_base();
+        if (base.empty())
+            throw std::runtime_error("Linux setup: A patch goes on your " GAME_DISC " disc (" GAME_SERIAL "), and this installation keeps no "
+                                     "copy of it: set up the disc first, then select the patch.");
+    }
     std::puts("progress 0.01 Preparing the launcher files");
     std::fflush(stdout);
-    start(setup(image.empty() ? kept : image, image.empty()), true);
+    start(setup(image.empty() ? base : image, image.empty(), false, patch), true);
     while (running()) {
         SDL_Delay(200);
         follow_log(stdout);
@@ -490,10 +694,10 @@ int prepare_content(const std::vector<std::string>& args) {
 }
 
 // A setup in a terminal: the steps and the reasons on the terminal, the tools' whole output in the log.
-int terminal_setup(const fs::path& input, bool reuse) {
+int terminal_setup(const fs::path& input, bool reuse, bool again = false, const fs::path& patch = {}) {
     std::printf("Setting up %s in %s (log: %s)\n", app, root.c_str(), (layout.logs / "setup.log").c_str());
     std::fflush(stdout);
-    start(setup(input, reuse), true);
+    start(setup(input, reuse, again, patch), true);
     std::string pending;
     auto show = [&](bool all) {
         std::ifstream stream(log_path, std::ios::binary);
@@ -534,20 +738,28 @@ int terminal_setup(const fs::path& input, bool reuse) {
     return 0;
 }
 
-int play(const std::vector<std::string>& args, bool from_launcher) {
+int play(const std::vector<std::string>& given, bool from_launcher) {
+    const auto args = take_discs(given);
+    if (discs_in_play && !game_discs::there(run_discs.chosen)) run_discs_given = false;  // (none given: launcher.ini's)
     if (!ready(region)) {
         if (previous.empty())
             throw std::runtime_error(std::string("The game is not set up yet. Run: " GAME_ID " setup /path/to/") + game::art::iso_example);
+        if (discs_in_play && !have_disc())
+            throw std::runtime_error("The launcher was updated: run " GAME_ID " setup with your " GAME_DISC " disc image to build this version.");
         std::printf("The launcher was updated: building the game again from the disc image your installation kept.\n");
-        if (const int code = terminal_setup(previous, true)) return code;
+        if (const int code = discs_in_play ? terminal_setup(kept_discs().chosen, false) : terminal_setup(previous, true)) return code;
     }
     unpack_support();
-    auto text = keys_text();
-    auto was = parse(text);
+    if (kept_in(core::Store::Keys)) keys_text();
+    auto was = current_settings();
     auto kept = was, run = was;
-    if (const int window = setting_index("window"); window >= 0)
-        run.value[window] = env("RECOMPLAUNCHER_MODE") == "bigpicture" ? "1" : from_launcher ? "0" : run.value[window];
-    std::vector<std::string> words(args.begin() + 1, args.end()), ignored;
+    const bool big_picture = env("RECOMPLAUNCHER_MODE") == "bigpicture";
+    if (const int window = setting_index("window"); window >= 0 && game::commands::window_by_mode)
+        run.value[window] = big_picture ? "1" : from_launcher ? "0" : run.value[window];
+    std::vector<std::string> words, ignored;
+    // (a game that keeps its window in its own files: Big Picture makes it fullscreen for the run)
+    if (big_picture && !game::commands::window_by_mode) words.push_back("--fullscreen");
+    words.insert(words.end(), args.begin() + 1, args.end());
     // (the Linux launcher before version 2 also took --window for --windowed)
     for (auto& word : words)
         if (word == "--window") word = "--windowed";
@@ -558,43 +770,76 @@ int play(const std::vector<std::string>& args, bool from_launcher) {
         return from_launcher ? 1 : 2;
     }
     for (const auto& word : ignored) std::printf("HDR is not available on Linux: %s is ignored.\n", word.c_str());
-    if (kept != was) save_settings(kept);
+    // A File setting for this run only is written with the rest, and put back after the game unless its menu changed it.
+    auto written = kept;
+    std::vector<size_t> for_run;
+    for (size_t i = 0; i < table.size(); ++i)
+        if (table[i].store == core::Store::File && run.value[i] != kept.value[i]) {
+            written.value[i] = run.value[i];
+            for_run.push_back(i);
+        }
+    if (written != was) save_settings(written);
     std::printf("Starting %s (log: %s)\n", app, (layout.logs / "play.log").c_str());
     std::fflush(stdout);
     start(game_command(false, &run), false);
-    return finish();
+    const int code = finish();
+    if (!for_run.empty()) {
+        auto after = current_settings();
+        bool back = false;
+        for (size_t i : for_run)
+            if (after.value[i] == run.value[i]) { after.value[i] = kept.value[i]; back = true; }
+        if (back) save_settings(after);
+    }
+    return code;
 }
 
+// The game's test run (as setup's last step does): what its log must show (verify_expect), in a folder it may write in.
 int verify() {
     if (!ready(region)) throw std::runtime_error("The game is not set up yet.");
-    start(game_command(true), false, true);
+    std::error_code ec;
+    const fs::path scratch = game::commands::verify_scratch.empty() ? fs::path{} : fs::path(core::fill(game::commands::verify_scratch, context()));
+    if (!scratch.empty()) fs::create_directories(scratch, ec);
+    auto args = game_command(true);
+    for (const auto& v : game::commands::verify_environment_linux) setenv(std::string(v.name).c_str(), std::string(v.value).c_str(), 1);
+    start(args, false, true);
     const int code = finish();
+    if (!scratch.empty()) fs::remove_all(scratch, ec);
     const auto log = read_file(log_path);
-    if (log.find("frame limit reached") != std::string::npos) {
-        std::printf("The game ran its first 600 pictures.\n");
+    bool shown = code == 0 || game::commands::verify_exit_ignored;
+    for (auto expected : game::commands::verify_expect)
+        if (log.find(expected) == std::string::npos) shown = false;
+    if (shown) {
+        std::printf("%s\n", std::string(game::commands::verify_passed).c_str());
         return 0;
     }
-    std::fprintf(stderr, "The game did not run its first 600 pictures (exit %d). The whole output is in %s\n", code, log_path.c_str());
-    return 1;
+    std::fprintf(stderr, "%s (exit %d). The whole output is in %s\n", std::string(game::commands::verify_failed).c_str(), code,
+                 log_path.c_str());
+    return code ? code : 1;
 }
 
 void usage(std::FILE* out) {
+    // (check and keys only where the game has them: a setup script that checks its tools, a keys file)
+    const std::string keys_line = game::commands::keys_file.empty() ? std::string()
+                                  : std::string("  " GAME_ID " keys        ") + game::art::usage_keys + "\n";
     std::fprintf(out,
                  "%s for Linux\n\n"
                  "  " GAME_ID "                      open the launcher's window\n"
                  "  " GAME_ID " setup <%s> [--portable] [--no-shortcut]\n"
                  "                       check your " GAME_DISC " disc image (" GAME_SERIAL ") and build the game from it\n"
-                 "  " GAME_ID " play [--fullscreen] [--scale=1-6] [--fps=off|120|180|240] [--aspect=%s] [...]\n"
-                 "                       start the game; a setting given here is kept in keys.ini\n"
+                 "%s"
+                 "  " GAME_ID " play %s\n"
+                 "                       %s\n"
                  "  " GAME_ID " rebuild     build the game again from the disc image the installation kept\n"
-                 "  " GAME_ID " verify      run the game's first 600 pictures without a window, as setup does at the end\n"
-                 "  " GAME_ID " check       check that the build's tools and libraries are installed\n"
-                 "  " GAME_ID " keys        open keys.ini (keys and graphics settings)\n"
+                 "  " GAME_ID " verify      %s\n"
+                 "%s%s"
                  "  " GAME_ID " folders     show where the game, saves and logs are\n"
                  "  " GAME_ID " shortcut    add the launcher to the applications menu (shortcut --remove takes it away)\n\n"
-                 "--portable keeps the game and saves in a Data folder beside this program. In play, F1 opens the quick menu\n"
-                 "(resolution, %s), F11 switches full screen, F5 and F8 quick save and load.\n",
-                 app, game::art::disc_arg, game::art::aspects, game::art::quick_menu);
+                 "%s",
+                 app, game::art::disc_arg, game::art::usage_patch, game::art::usage_play, game::art::usage_kept,
+                 game::art::usage_verify,
+                 game::commands::tool_check.empty() ? ""
+                                                    : "  " GAME_ID " check       check that the build's tools and libraries are installed\n",
+                 keys_line.c_str(), game::art::usage_end);
 }
 
 // The commands of a terminal and of scripts. Returns -1 for none (the window opens).
@@ -623,17 +868,18 @@ int command(std::vector<std::string> args) {
         as_standard();
         return name == "--play" ? play(args, true) : prepare_content(args);
     }
-    if (name == "setup" || (name == "--prepare" && args.size() == 2)) {
-        fs::path image;
+    if (name == "setup" || (name == "--prepare" && (args.size() == 2 || (args.size() == 3 && is_patch(args[1]))))) {
+        fs::path image, patch;
         bool make_portable = false, shortcut = name == "setup";
         for (size_t i = 1; i < args.size(); ++i) {
             if (args[i] == "--portable") make_portable = true;
             else if (args[i] == "--no-shortcut") shortcut = false;
             else if (args[i].rfind("-", 0) == 0) throw std::runtime_error("unknown option " + args[i]);
-            else if (!image.empty()) throw std::runtime_error("Give one disc image.");
+            else if (image.empty() && patch.empty() && is_patch(args[i])) patch = fs::absolute(args[i]);  // a mod's patch, then its disc
+            else if (!image.empty()) throw std::runtime_error(patch.empty() ? "Give one disc image." : "Give the patch, then one disc image.");
             else image = fs::absolute(args[i]);
         }
-        if (image.empty()) {
+        if (image.empty() && patch.empty()) {
             usage(stderr);
             return 2;
         }
@@ -643,7 +889,16 @@ int command(std::vector<std::string> args) {
             move_layout();
         }
         as_standard();
-        const int code = terminal_setup(image, false);
+        bool reuse = false;
+        if (image.empty()) {  // a patch alone goes on the disc's own build the installation kept
+            image = patch_base();
+            if (image.empty())
+                throw std::runtime_error("A patch goes on your " GAME_DISC " disc (" GAME_SERIAL "), and this installation keeps no copy of "
+                                         "it: give the disc image after the patch.");
+            reuse = true;
+        } else
+            choose_disc(image);
+        const int code = terminal_setup(image, reuse, false, patch);
         if (code) return code;
         if (shortcut && layout.mode == core::Mode::Standard) std::printf("Installed: %s\n", install::standard().c_str());
         else if (shortcut) install::shortcut(bundle::executable());
@@ -659,28 +914,34 @@ int command(std::vector<std::string> args) {
     }
     if ((name == "rebuild" || name == "--update-game") && args.size() == 1) {
         if (name == "--update-game" && ready(region)) return 0;
+        if (discs_in_play) {
+            if (!ready(region) && previous.empty()) throw std::runtime_error("There is no installation to rebuild. Run setup first.");
+            if (!have_disc()) throw std::runtime_error("The disc image this installation was set up from is gone. Run setup with it again.");
+            return terminal_setup(kept_discs().chosen, false, name == "rebuild");
+        }
         const auto target = ready(region) ? region : previous;
         if (target.empty()) throw std::runtime_error("There is no installation to rebuild. Run setup first.");
         return terminal_setup(target, true);
     }
     if ((name == "verify" || name == "--verify") && args.size() == 1) return verify();
-    if (name == "check" && args.size() == 1) {
+    // (with the discs for that run, as play takes them: a game that reads its discs, where none is kept)
+    if ((name == "verify" || name == "--verify") && discs_in_play && take_discs({args.begin() + 1, args.end()}).empty())
+        return verify();
+    if (name == "check" && args.size() == 1 && !game::commands::tool_check.empty()) {
         unpack_support();
-        start({context().values["bash"], (source / "scripts/prepare_linux.sh").string(), "--check-tools"}, true);
+        start({context().values["bash"], (source / "scripts/prepare_linux.sh").string(), std::string(game::commands::tool_check)}, true);
         const int code = finish();
         std::fputs(read_file(log_path).c_str(), stdout);
         return code;
     }
-    if (name == "keys" && args.size() == 1) {
+    if (name == "keys" && args.size() == 1 && !game::commands::keys_file.empty()) {
         keys_text();
         if (bundle::on_path("xdg-open").empty()) std::printf("%s\n", keys_file().c_str());
         else bundle::open_outside(keys_file().string());
         return 0;
     }
     if (name == "folders" && args.size() == 1) {
-        std::printf("Game:          %s\nMemory card:   %s\nSettings:      %s\nQuick saves:   %s\nLogs:          %s\n", region.c_str(),
-                    (user / "Memory Cards" / GAME_MEMORY_CARD).c_str(), keys_file().c_str(), (user / "states").c_str(),
-                    layout.logs.c_str());
+        std::printf("%s", core::fill(game::art::folders, context()).c_str());
         return 0;
     }
     if (name == "shortcut") {
@@ -726,6 +987,7 @@ void make_fields() {
     for (size_t i : order) {
         Field f{i, {}, {}, 0};
         for (const auto& choice : table[i].choices) {
+            if (choice.hidden) continue;  // (listed once a file says it)
             f.values.emplace_back(choice.value);
             f.labels.emplace_back(choice.label);
         }
@@ -734,7 +996,8 @@ void make_fields() {
 }
 // The lists show each setting's value; a number that is none of the choices is added to its list, as it is read.
 void read_settings() {
-    const auto values = standalone ? automatic() : current_settings();  // (a downloaded launcher shows what it would pick)
+    // (a downloaded launcher shows what it would pick; a game that keeps its settings in its build, its defaults)
+    const auto values = standalone && !game::commands::settings_in_build ? automatic() : current_settings();
     for (auto& f : fields) {
         const auto& value = values.value[f.setting];
         auto at = std::find(f.values.begin(), f.values.end(), value);
@@ -754,9 +1017,11 @@ void store_settings(const Field& changed) {
         write_file(launcher_file(), core::write_launcher(table, read_file(launcher_file()), values));
         return;
     }
+    const auto store = table[changed.setting].store;
     for (const auto& f : fields)
-        if (table[f.setting].store == core::Store::Keys) values.value[f.setting] = f.values[f.index];
+        if (table[f.setting].store == store) values.value[f.setting] = f.values[f.index];
     save_settings(values);
+    if (store == core::Store::File) read_settings();
 }
 
 std::mutex chosen_lock;
@@ -765,7 +1030,8 @@ struct Chosen {
     std::string path, error;
 };
 Chosen chosen;
-constexpr int choose_disc_image = 1, choose_folder = 2;
+constexpr int choose_disc_image = 1, choose_folder = 2, choose_added_disc = 3, choose_patch_disc = 4;
+fs::path pending_patch;  // (a mod's patch waiting for the disc it goes on)
 
 void SDLCALL file_chosen(void* purpose, const char* const* files, int) {
     std::lock_guard<std::mutex> hold(chosen_lock);
@@ -777,11 +1043,14 @@ void SDLCALL file_chosen(void* purpose, const char* const* files, int) {
 }
 void choose(int purpose) {
     static const SDL_DialogFileFilter filters[] = {{GAME_SYSTEM " disc images", game::art::disc_patterns}, {"All files", "*"}};
+    // (a setup also takes a mod's patch when the game has editions)
+    static const SDL_DialogFileFilter setup_filters[] = {{GAME_SYSTEM " disc images", game::art::setup_patterns}, {"All files", "*"}};
     const std::string home = env("HOME");
     if (purpose == choose_folder)
         SDL_ShowOpenFolderDialog(file_chosen, reinterpret_cast<void*>(intptr_t(purpose)), window, home.c_str(), false);
     else
-        SDL_ShowOpenFileDialog(file_chosen, reinterpret_cast<void*>(intptr_t(purpose)), window, filters, 2, home.c_str(), false);
+        SDL_ShowOpenFileDialog(file_chosen, reinterpret_cast<void*>(intptr_t(purpose)), window,
+                               purpose == choose_disc_image ? setup_filters : filters, 2, home.c_str(), false);
 }
 
 // The window's own launcher opens: everything is shown again for the folder it now keeps its files in.
@@ -792,8 +1061,8 @@ void reopen() {
     read_settings();
 }
 
-// A setup from the window: from a disc image, or (reuse) from the image an installation kept.
-void begin_setup(const fs::path& input, bool reuse) {
+// A setup from the window: from a disc image, or (reuse) from the image an installation kept; again builds it all over.
+void begin_setup(const fs::path& input, bool reuse, bool again = false) {
     if (child) return;
     if (standalone) {
         place_disc = input;
@@ -802,9 +1071,47 @@ void begin_setup(const fs::path& input, bool reuse) {
     }
     if (ready(region) && !reuse && input.empty()) return;
     unpack_support();
+    fs::path patch;
+    if (!reuse && is_patch(input)) {  // a mod's patch goes on the disc's own build, else on the disc chosen next
+        const auto base = patch_base();
+        if (base.empty()) {
+            pending_patch = input;
+            message = "Now choose the image of your " GAME_DISC " disc (" GAME_SERIAL ") for the patch.";
+            choose(choose_patch_disc);
+            return;
+        }
+        patch = input;
+        read_settings();
+        message.clear();
+        start(setup(base, true, false, patch), true);
+        return;
+    }
+    if (discs_in_play && !input.empty()) choose_disc(input);
     read_settings();
     message.clear();
-    start(setup(input, reuse), true);
+    start(setup(input, reuse && !discs_in_play, again), true);
+}
+// The disc a waiting patch goes on, chosen by the player.
+void begin_patch_setup(const fs::path& disc) {
+    if (child || pending_patch.empty()) return;
+    const auto patch = pending_patch;
+    pending_patch.clear();
+    unpack_support();
+    read_settings();
+    message.clear();
+    start(setup(disc, false, false, patch), true);
+}
+// Another disc of the game, chosen by hand: kept when it is one the game takes and was not found already.
+void add_disc(const fs::path& chosen) {
+    auto discs = kept_discs();
+    const auto image = fs::absolute(chosen);
+    if (!game_discs::adds(discs, image)) {
+        message = "That image is none of the game's other discs, or one was found for its place already.";
+        return;
+    }
+    discs.by_hand.push_back(image);
+    keep_discs(discs);
+    message = "The disc is added: the game is given it while you play.";
 }
 
 // The downloaded program, installed where the player said: for this user (the installed program opens, with the disc),
@@ -867,14 +1174,32 @@ std::string status_line() {
     }
     if (child) return "Playing. Close the game to return here.";
     if (!moved_message.empty()) return moved_message;
-    const bool current = ready(region), installed = current || !previous.empty();
-    if (current) return GAME_TITLE " is installed on this PC.";
-    if (installed) return "Use Update Game to build this version from your installed disc image.";
+    const bool current = ready(region), installed = current || !previous.empty(), disc = standalone || have_disc();
+    if (current && disc) {
+        const auto note = game_discs::note(kept_discs());
+        const auto mod = edition_of(region);
+        return (mod ? GAME_TITLE " (" + std::string(mod->name) + ") is installed on this PC." : std::string(GAME_TITLE " is installed on this PC."))
+               + (note.empty() ? std::string() : " " + note);
+    }
+    if (current) return std::string("The game is built, and reads your disc while you play: click ") + game::art::choose + " and select it again.";
+    if (installed && disc) return "Use Update Game to build this version from your installed disc image.";
+    if (installed) return std::string("This version builds the game again from your disc: click ") + game::art::choose + " and select it.";
     if (standalone) return std::string(game::art::choose) + " for a new installation, or use an existing Standard or Portable installation.";
     return std::string("Click ") + game::art::choose + " to select " + game::art::disc_choice + " " GAME_DISC " disc (" GAME_SERIAL ").";
 }
 
-// The settings of one page in their order, a row 45 apart from `top`. Returns the place below the last.
+// Whether a tab has any of the game's settings (a tab with none is left out of the sidebar, but the first three).
+bool has_settings(Page tab) {
+    for (const auto& s : table)
+        if (s.page == int(tab)) return true;
+    return false;
+}
+bool shown_tab(Page tab) {
+    return tab == Page::Home || tab == Page::Gameplay || tab == Page::Controls || tab == Page::Display || tab == Page::Build ||
+           has_settings(tab);
+}
+
+// The settings of one page in their order, a row 42 apart from `top`. Returns the place below the last.
 int settings_rows(Page shown, int top, bool enabled) {
     int y = top;
     for (auto& f : fields) {
@@ -884,7 +1209,7 @@ int settings_rows(Page shown, int top, bool enabled) {
         const std::string name(table[f.setting].label);
         if (view::field(name.c_str(), &f.index, items.data(), int(items.size()), y, enabled))
             clicked([&] { store_settings(f); });
-        y += 45;
+        y += 42;
     }
     return y;
 }
@@ -892,10 +1217,12 @@ int settings_rows(Page shown, int top, bool enabled) {
 void frame(SDL_Renderer* renderer, float width, float height) {
     const bool current = ready(region), installed = current || !previous.empty();
     const bool idle = !child && !asking_place;
-    view::State s{installed, current, standalone, portable};
+    // (a game that reads its disc while it runs needs it there for Play and for an update's build)
+    const bool disc = standalone || have_disc();
+    view::State s{installed && disc, current, standalone, portable};
     view::begin(width, height, page, s);
 
-    if (installed) {
+    if (installed && disc) {
         if (view::button("Play", 28, 204, 265, 49, Look::Primary, idle && current))
             clicked([] {
                 start(game_command(false), false);
@@ -904,66 +1231,92 @@ void frame(SDL_Renderer* renderer, float width, float height) {
             });
     } else if (view::button(game::art::choose, 28, 204, 265, 49, Look::Primary, idle))
         clicked([] { choose(choose_disc_image); });
-    if (standalone || (installed && !current)) {
+    if (standalone || (installed && disc && !current)) {
         if (view::button(standalone ? "Use existing installation\xE2\x80\xA6" : "Update Game", 28, 261, 265, 29, Look::Side, idle && !managed))
             clicked([] {
                 if (standalone) choose(choose_folder);
+                else if (discs_in_play) begin_setup(kept_discs().chosen, false);
                 else begin_setup(previous, true);
             });
     }
-    const std::pair<Page, const char*> nav[] = {{Page::Home, "Home"}, {Page::Display, "Graphics"}, {Page::Game, "Game settings"},
-                                                {Page::Controls, "Controls"}, {Page::Build, "Build & updates"}};
-    for (int i = 0; i < 5; ++i) {
-        const bool here = page == nav[i].first || (nav[i].first == Page::Display && page == Page::Picture);
-        if (view::button(nav[i].second, 28, 306 + 37 * i, 265, 34, Look::Nav, true, here)) page = nav[i].first;
-    }
+    // The sidebar: Home, the settings tabs in their shared order (a tab with nothing on it for this game is left out),
+    // Build & updates; the entries share the room above the status line.
+    std::vector<std::pair<Page, const char*>> nav{{Page::Home, "Home"}, {Page::Gameplay, "Gameplay"},
+                                                  {Page::Controls, "Controls"}, {Page::Display, "Display"}};
+    for (auto [tab, title] : {std::pair{Page::Graphics, "Graphics"}, {Page::Audio, "Audio"}, {Page::Interface, "Interface"},
+                              {Page::Accessibility, "Accessibility"}})
+        if (has_settings(tab)) nav.emplace_back(tab, title);
+    nav.emplace_back(Page::Build, "Build & updates");
+    const int step = std::min(37, (518 - 300) / static_cast<int>(nav.size()));
+    for (size_t i = 0; i < nav.size(); ++i)
+        if (view::button(nav[i].second, 28, 300 + step * int(i), 265, step - 3, Look::Nav, true, page == nav[i].first))
+            page = nav[i].first;
     if (ImGui::IsKeyPressed(ImGuiKey_Escape) && page != Page::Home && !closing && !asking_place) page = Page::Home;
 
-    const bool fields_on = idle && !standalone;
-    if (page == Page::Display || page == Page::Picture) {
-        if (view::button("Display", 375, 118, 143, 33, Look::Tab, true, page == Page::Display)) page = Page::Display;
-        if (view::button("Picture", 526, 118, 143, 33, Look::Tab, true, page == Page::Picture)) page = Page::Picture;
-    }
+    const bool locked = settings_locked(), fields_on = idle && !locked;
+    // Each tab's settings start under its heading, one row every 42; its note fills the page below them.
     if (page == Page::Display) {
-        const int hint = settings_rows(Page::Display, 177, fields_on) - 1;
-        view::label(standalone ? "Graphics settings unlock after disc setup." : game::art::display_hint, 376, hint, 562, 489 - hint);
-    } else if (page == Page::Picture) {
-        const int note = settings_rows(Page::Picture, 177, fields_on) - 1;
-        view::label("During play, F1 opens the quick menu with the same settings.", 376, note, 548, 28);
-    } else if (page == Page::Game) {
-        view::label("The game saves to a " GAME_SYSTEM " memory card file. F5 makes a quick save of the whole game and F8 loads it.",
-                    376, 132, 548, 62);
-        if (view::button("Open saves folder", 375, 206, 222, 38, Look::Plain, !standalone))
+        const int hint = settings_rows(Page::Display, 125, fields_on) - 1;
+        view::label(locked ? "Display settings unlock after disc setup." : game::art::display_hint, 376, hint, 562, 489 - hint);
+    } else if (page == Page::Graphics) {
+        const int hint = settings_rows(Page::Graphics, 125, fields_on) + 3;
+        // the game's own note (graphics_hint), then the console's under it
+        const bool console_note = game::art::text_graphics_note[0] != 0;
+        view::label(locked ? "Graphics settings unlock after disc setup." : game::art::graphics_hint, 376, hint, 562,
+                    (console_note ? 440 : 489) - hint);
+        if (console_note) view::label(game::art::text_graphics_note, 376, 446, 548, 28);
+    } else if (page == Page::Audio || page == Page::Interface || page == Page::Accessibility) {
+        const int hint = settings_rows(page, 125, fields_on) + 3;
+        if (locked)
+            view::label(page == Page::Audio ? "Audio settings unlock after disc setup."
+                        : page == Page::Interface ? "Interface settings unlock after disc setup."
+                                                  : "Accessibility settings unlock after disc setup.", 376, hint, 562, 489 - hint);
+    } else if (page == Page::Gameplay) {
+        // the game's own settings first, then its saves and the keys that belong to the program
+        const int top = settings_rows(Page::Gameplay, 125, fields_on);
+        view::label(game::art::text_game, 376, top + 7, 548, 62);
+        if (view::button("Open saves folder", 375, top + 81, 222, 38, Look::Plain, !standalone))
             clicked([] {
-                for (auto folder : game::commands::folders_made) fs::create_directories(user / std::string(folder));
-                bundle::open_outside(user.string());
+                player_folders();
+                const auto saves = user / std::string(game::commands::saves_folder);
+                fs::create_directories(saves);
+                bundle::open_outside(saves.string());
             });
-        view::label("During play:  F1 quick menu  \xC2\xB7  F2 picture look  \xC2\xB7  F5 quick save  \xC2\xB7  F8 quick load\n"
-                    "F9 problem report  \xC2\xB7  F11 or Alt+Enter full screen",
-                    376, 268, 571, 62);  // (to the rule's end: Inter is wider than Segoe UI)
-        if (standalone) view::label("Game settings unlock after disc setup.", 376, 421, 548, 35);
+        view::label(game::art::text_during_play, 376, top + 143, 571, 62);  // (to the rule's end: Inter is wider than Segoe UI)
+        if (locked) view::label("Gameplay settings unlock after disc setup.", 376, 421, 548, 35);
     } else if (page == Page::Controls) {
-        const int end = settings_rows(Page::Controls, view::device_cards_bottom + 16, fields_on);
-        view::label("A controller works as soon as it is plugged in. Edit keys opens keys.ini, where each button of the game's "
-                    "controller has its keys and mouse buttons.",
-                    376, end + 2, 562, 42);
-        if (view::button("Edit keys\xE2\x80\xA6", 375, end + 52, 240, 40, Look::Plain, idle && !standalone))
-            clicked([] {
-                keys_text();
-                bundle::open_outside(keys_file().string());
-            });
-        view::label(standalone ? "Complete disc setup to edit your keys." : "Or during play: F1, then Keys.", 632, end + 62, 306, 24);
+        // below the device cards, or the table of the console's buttons
+        const int end = settings_rows(Page::Controls, view::controls_bottom() + 16, fields_on);
+        view::label(game::art::text_controls, 376, end + 2, 562, 42);
+        if (!game::commands::keys_file.empty()) {
+            if (view::button("Edit keys\xE2\x80\xA6", 375, end + 52, 240, 40, Look::Plain, idle && !locked))
+                clicked([] {
+                    keys_text();
+                    bundle::open_outside(keys_file().string());
+                });
+            view::label(locked ? "Complete disc setup to edit your keys." : game::art::text_controls_unlocked, 632, end + 62, 306, 24);
+        } else if (locked)
+            view::label("Controls settings unlock after disc setup.", 376, end + 62, 562, 24);
     } else if (page == Page::Build) {
+        // (the game's own folder when it keeps its settings there, else everything the launcher keeps)
         if (view::button("Open game folder", 375, 140, 270, 38, Look::Plain, !standalone))
             clicked([] {
-                fs::create_directories(data);
-                bundle::open_outside(data.string());
+                const auto folder = game::commands::build_opens_game_folder && ready(region) ? game_folder(false) : data;
+                fs::create_directories(folder);
+                bundle::open_outside(folder.string());
             });
-        if (view::button("Set up from disc\xE2\x80\xA6", 653, 140, 285, 38, Look::Plain, idle && !current))
+        // With editions, another disc or a mod's patch may replace a finished build.
+        if (view::button(game::art::editions.empty() ? "Set up from disc\xE2\x80\xA6" : "Set up from disc or patch\xE2\x80\xA6", 653, 140, 285, 38,
+                         Look::Plain, idle && (discs_in_play || !current || !game::art::editions.empty())))
             clicked([] { choose(choose_disc_image); });
         if (view::button(managed ? "Updated by RecompLauncher" : "Releases page", 375, 202, 270, 38, Look::Plain, !managed))
             clicked([] { bundle::open_outside("https://github.com/" GAME_REPOSITORY "/releases"); });
-        if (view::button("Rebuild game", 653, 202, 285, 38, Look::Plain, idle && current)) clicked([] { begin_setup(region, true); });
+        if (view::button(discs_in_play ? game::art::text_build_button : "Rebuild game", 653, 202, 285, 38, Look::Plain,
+                         idle && current && disc))
+            clicked([] {
+                if (discs_in_play) begin_setup(kept_discs().chosen, false, true);
+                else begin_setup(region, true);
+            });
         if (view::button("Open Log", 375, 270, 270, 38, Look::Plain, !log_path.empty()))
             clicked([] { bundle::open_outside(log_path.string()); });
         if (view::button("Setup Guide", 653, 270, 285, 38, Look::Plain))
@@ -977,12 +1330,27 @@ void frame(SDL_Renderer* renderer, float width, float height) {
                     bundle::open_outside((source / "README.md").string());
                 }
             });
-        view::label("Rebuild game compiles the vector programs recorded while you played into the game, which makes those "
-                    "scenes run faster.",
-                    376, 330, 562, 60);
+        view::label(game::art::text_build, 376, 330, 562, 60);
+        // (a game of several discs read while it runs lists them below: the note goes up to leave them room)
+        constexpr bool disc_list = discs_in_play && game_discs::several;
         view::label(managed ? "RecompLauncher keeps this launcher up to date."
                             : "This launcher does not update itself: new versions are on the releases page.",
-                    376, 404, 562, 28, true);
+                    376, disc_list ? 378 : 404, 562, 28, true);
+        if (disc_list && !standalone) {
+            // the game's discs: where each was found, and a disc added by hand
+            std::string lines;
+            for (const auto& line : game_discs::listing(kept_discs())) lines += (lines.empty() ? "" : "\n") + line;
+            view::label(lines, 376, 410, 400, 76);
+            const bool hand = idle && !managed;
+            if (view::button("Add disc\xE2\x80\xA6", 790, 408, 148, 32, Look::Plain, hand && game_discs::there(kept_discs().chosen)))
+                clicked([] { choose(choose_added_disc); });
+            if (view::button("Forget added", 790, 448, 148, 32, Look::Plain, hand && !kept_discs().by_hand.empty()))
+                clicked([] {
+                    auto discs = kept_discs();
+                    discs.by_hand.clear();
+                    keep_discs(discs);
+                });
+        }
     }
     view::label(status_line(), 48, 522, 922, 43);
 
@@ -1014,6 +1382,8 @@ void tick() {
         message = "No file chooser could be opened (" + got.error + "). Drop the disc image on this window instead.";
     else if (got.purpose == choose_disc_image) clicked([&] { begin_setup(got.path, false); });
     else if (got.purpose == choose_folder) clicked([&] { use_existing(got.path); });
+    else if (got.purpose == choose_added_disc) clicked([&] { add_disc(got.path); });
+    else if (got.purpose == choose_patch_disc) clicked([&] { begin_patch_setup(got.path); });
 
     if (!child) return;
     if (running()) {
@@ -1047,10 +1417,13 @@ int screenshots(const std::vector<std::string>& args) {
     view::initialize(nullptr, renderer);
     make_fields();
     read_settings();
-    const std::pair<Page, const char*> pages[] = {{Page::Home, "home"},         {Page::Display, "display"}, {Page::Picture, "picture"},
-                                                  {Page::Game, "game"},         {Page::Controls, "controls"}, {Page::Build, "build"}};
+    const std::pair<Page, const char*> pages[] = {{Page::Home, "home"},       {Page::Gameplay, "gameplay"}, {Page::Controls, "controls"},
+                                                  {Page::Display, "display"}, {Page::Graphics, "graphics"}, {Page::Audio, "audio"},
+                                                  {Page::Interface, "interface"}, {Page::Accessibility, "accessibility"},
+                                                  {Page::Build, "build"}};
     int result = 0;
     for (const auto& [shown, name] : pages) {
+        if (!shown_tab(shown)) continue;
         page = shown;
         for (int i = 0; i < 3; ++i) frame(renderer, float(surface->w), float(surface->h));  // (fonts settle over a frame or two)
         SDL_FlushRenderer(renderer);

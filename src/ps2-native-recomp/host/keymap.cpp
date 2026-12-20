@@ -481,7 +481,7 @@ std::string default_file_text() {
         "# Keys are written the English way: Space, Enter, Esc, Tab, Left Shift, Left Ctrl, Backspace, Up, Down, A, B, 1, 2, ...\n"
         "# and mean the place on the keyboard, whatever is printed there: on a German keyboard 'Z' is the key labelled Y.\n"
         "# Mouse: Left Mouse, Right Mouse, Middle Mouse, Mouse X1 and Mouse X2 (the two side buttons), Wheel Up, Wheel Down.\n"
-        "# F1, F2, F5, F8, F9 and F11 belong to the program (quick menu, picture look, quick save, quick load, problem report,\n"
+        "# F1, F2, F5, F8, F9 and F11 belong to the program (quick menu, next scaling filter, quick save, quick load, problem report,\n"
         "# full screen). On some laptops they need the Fn key: Fn + F1 opens the quick menu.\n"
         "# A line that cannot be read is ignored and written to the log (logs folder); the rest still works.\n"
         "\n";
@@ -501,7 +501,7 @@ std::string default_file_text() {
         "\n# A controller's sticks: how much of a push (0 to 50 percent) counts as no push, for a stick that drifts. The rest of the\n"
         "# push is spread over the whole range. The game has a small dead zone of its own after this one. The quick menu (F1) writes it here.\n"
         "stick_deadzone = 0\n"
-        "\n# How the picture is enlarged to the window (F2 in the game goes through these and writes the choice here):\n"
+        "\n# The scaling filter: how the picture is enlarged to the window (F2 in the game goes to the next one and writes it here):\n"
         "#   sharp_edges   sharp, and the jagged stairs along edges are smoothed (the default)\n"
         "#   sharp         a cubic enlargement plus light sharpening: text and the health bar keep their edges\n"
         "#   crisp         hard pixels, only their borders blend\n"
@@ -509,14 +509,14 @@ std::string default_file_text() {
         "#   soft          a smooth blend, like an old TV\n"
         "#   soft_edges    soft, and the jagged stairs along edges are smoothed\n"
         "look = " + std::string(look_word(kDefaultLook)) + "\n"
-        "\n# The inner resolution: 1 to 6 times the console's (sharper, and more work for the graphics chip; 5 fills a 4K screen). Used when the game\n"
+        "\n# The internal resolution: 1 to 6 times the console's (sharper, and more work for the graphics chip; 5 fills a 4K screen). Used when the game\n"
         "# starts; the quick menu (F1) writes it here. The environment variable PS2_SCALE, when it is set, wins over this line.\n"
         "# scale = 1\n"
         "\n# The frame rate shown: off is the game's own (60 pictures a second, or 30); 120, 180 or 240 show pictures made between the\n"
         "# game's as well, for a screen that refreshes that fast (the game itself runs as before, and its picture comes about a hundredth of a\n"
         "# second later). The quick menu (F1) writes it here. The environment variable PS2_FPS, when it is set, wins over this line.\n"
         "# fps = off\n"
-        "\n# The picture shape: on fills a 16:9 screen (a game with a widescreen patch built in shows more at the sides, and the 2D it\n"
+        "\n# The aspect ratio: on fills a 16:9 screen (a game with a widescreen patch built in shows more at the sides, and the 2D it\n"
         "# draws over its 3D keeps its own shape in the middle; screens with no 3D and films stay 4:3), off is the console's 4:3, and\n"
         "# ultrawide fills the window's own shape up to 32:9 where the game's patch allows it (16:9 elsewhere). The quick menu (F1)\n"
         "# switches it while you play and writes it here. --widescreen and --ultrawide win over off.\n"
@@ -581,11 +581,11 @@ std::string card_text(const Config &c) {
     line("Select", list(c, Select));
     line("D-pad (menus)", list(c, DpadUp) + ", " + list(c, DpadDown) + ", " + list(c, DpadLeft) + ", " + list(c, DpadRight));
     line("L3, R3 (sticks pressed in)", list(c, L3) + ", " + list(c, R3));
-    t += "\nF1: the quick menu (save, load, picture look, resolution, full screen, show or change keys, quit)";
+    t += "\nF1: the quick menu (save, load, scaling filter, internal resolution, window mode, show or change keys, quit)";
     if (!c.inputs[Menu].empty()) t += "; also " + list(c, Menu);
     t += "\nOn a controller: hold Select, then press Start (or press the Guide button)\n";
     t += "F5 quick save   F8 quick load   F9 something is wrong   F11 or Alt+Enter full screen\n";
-    t += "F2 picture look, now: " + std::string(look_name(c.look < 0 ? kDefaultLook : c.look)) + " (sharp + smooth edges, sharp, crisp, crisp + smooth edges, soft, soft + smooth edges)\n";
+    t += "F2 next scaling filter, now: " + std::string(look_name(c.look < 0 ? kDefaultLook : c.look)) + " (sharp + smooth edges, sharp, crisp, crisp + smooth edges, soft, soft + smooth edges)\n";
     t += "On some laptops the F keys need the Fn key held down: Fn + F1 opens the quick menu. The buttons below work without Fn.\n";
     if (!c.inputs[Help].empty()) t += "This card at once: " + list(c, Help) + "\n";
     return t;

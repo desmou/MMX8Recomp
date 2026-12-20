@@ -4,7 +4,8 @@
   python release/update_tools.py sign DIST [--key F]  write DIST/appcast.xml for the launcher in DIST, signed with
                                                       the private update key (default: <env>_UPDATE_KEY or
                                                       ~/.config/<id>/update-signing.key, with env and id
-                                                      from release/game.json)
+                                                      from release/game.json: its maintainer_folder
+                                                      in place of id when it has one)
   Testing: sign --public-key K --download-url URL signs with a test key for a launcher built with --public-key K, and
   points the feed at URL in place of the release's download.
 """
@@ -36,11 +37,11 @@ EXE = recomp_profile.windows_exe(GAME)
 
 
 def cache_dir():
-    return Path(os.environ.get(GAME["env"] + "_UPDATE_TOOLS", Path.home() / ".cache" / GAME["id"] / "update-tools"))
+    return Path(os.environ.get(GAME["env"] + "_UPDATE_TOOLS", Path.home() / ".cache" / recomp_profile.maintainer_folder(GAME) / "update-tools"))
 
 
 def private_key_file():
-    return Path(os.environ.get(GAME["env"] + "_UPDATE_KEY", Path.home() / ".config" / GAME["id"] / "update-signing.key"))
+    return Path(os.environ.get(GAME["env"] + "_UPDATE_KEY", Path.home() / ".config" / recomp_profile.maintainer_folder(GAME) / "update-signing.key"))
 
 
 def official_key(text=None):
@@ -142,9 +143,9 @@ def appcast(build, version, exe_size, signature, notes, url=None):
         "<?xml version='1.0' encoding='utf-8'?>\n"
         '<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">\n'
         "  <channel>\n"
-        f"    <title>{APP}</title>\n"
+        f"    <title>{html.escape(APP)}</title>\n"
         "    <item>\n"
-        f"      <title>{APP} {version}</title>\n"
+        f"      <title>{html.escape(APP)} {version}</title>\n"
         f"      <sparkle:version>{build}</sparkle:version>\n"
         f"      <sparkle:shortVersionString>{version}</sparkle:shortVersionString>\n"
         f"      <description>{html.escape(notes_summary(notes))}</description>\n"

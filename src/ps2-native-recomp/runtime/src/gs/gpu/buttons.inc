@@ -2,7 +2,9 @@
 //
 // The game folder's buttons.txt names the game's icons: "icon <hash> <button>", the hash (index_hash) of the texel indices of the
 // rectangle a 2D piece reads, which is the same wherever and whenever the game draws that icon. "<upper>/<lower>" names two buttons one
-// above the other in one rectangle, its upper and lower half (Galerians: Ash draws L2 over L1 as one piece). While a style other than the game's
+// above the other in one rectangle, its upper and lower half (Galerians: Ash draws L2 over L1 as one piece). A last word "untinted" says
+// the game colours that icon with the piece's vertex colour (Mega Man X7 draws white symbols in red, blue, pink and green): the picture
+// brings its own colours, so the piece draws it with a neutral vertex colour (0x80), its alpha kept. While a style other than the game's
 // own is chosen (ps2::g_options.button_prompts; automatic follows the controller in port 1), a piece that reads such a rectangle
 // reads a picture of that button instead: Kenney's vector art (button_art.inc) drawn at the inner resolution, fitted into the box of
 // the game's icon, in the decoded-texture buffer (the high-definition path of fetch_at in gs.wgsl). The piece keeps its place,
@@ -270,6 +272,7 @@ constexpr std::uint32_t kIconWords = 2u << 20;  // room in the decoded-texture b
 
 struct Icon {
     std::string button, lower;  // lower: a second button in the lower half of the rectangle ("l2/l1"), the first in the upper half
+    bool untinted = false;      // drawn with a neutral vertex colour: the game tints the icon (buttons.txt "untinted")
     int w = 0, h = 0;
     int box[4] = {0, 0, 0, 0};  // the texels of the game's icon that are not transparent: the box the art fills
     int box2[4] = {0, 0, 0, 0}; // with a lower button: the upper half's box in box, the lower half's here
@@ -326,14 +329,19 @@ void init(std::uint32_t icon_base) {
     if (!f) return;
     char line[256];
     while (std::fgets(line, sizeof line, f)) {
-        char word[16] = {}, button[32] = {};
+        char word[16] = {}, button[32] = {}, how[16] = {};
         unsigned long long hash = 0;
-        if (std::sscanf(line, " %15s %llx %31s", word, &hash, button) != 3 || std::string(word) != "icon") continue;
+        const int words = std::sscanf(line, " %15s %llx %31s %15s", word, &hash, button, how);
+        if (words < 3 || std::string(word) != "icon") continue;
+        if (words == 4 && how[0] != '#' && std::string(how) != "untinted") {
+            std::fprintf(stderr, "[buttons] %s: icon %llx: \"%s\" is not untinted, line ignored\n", path.c_str(), hash, how);
+            continue;
+        }
         std::string upper = button, lower;
         if (const std::size_t slash = upper.find('/'); slash != std::string::npos) lower = upper.substr(slash + 1), upper.resize(slash);
         if (!find_art(2, upper) || (!lower.empty() && !find_art(2, lower)) || g_by_hash.count(hash)) continue;
         g_by_hash[hash] = static_cast<int>(g_icons.size());
-        g_icons.push_back(Icon{upper, lower});
+        g_icons.push_back(Icon{upper, lower, words == 4 && std::string(how) == "untinted"});
     }
     std::fclose(f);
     if (g_icons.empty()) return;
@@ -480,6 +488,7 @@ bool swap(const std::uint32_t *setup, const Vertex *v, int count, std::uint32_t 
     alt[19] = static_cast<std::uint32_t>(h - 1) << 16;
     alt[24] = dec;
     for (int n = 0; n < corners; ++n) {
+        if (icon.untinted) rec[12 + n] = (rec[12 + n] & 0xFF000000u) | 0x808080u;
         rec[15 + n * 3] = f2u(u2f(rec[15 + n * 3]) - static_cast<float>(r[0] * 16));
         rec[16 + n * 3] = f2u(u2f(rec[16 + n * 3]) - static_cast<float>(r[1] * 16));
     }

@@ -144,7 +144,7 @@ int worker(HWND owner, bool manual, DWORD sequence) {
         auto key = bundle::registry_key() + L"\\WinSparkle";
         win_sparkle_set_registry_path(std::string(key.begin(), key.end()).c_str());
     }
-    win_sparkle_set_app_details(GAME_APP_W, GAME_APP_W, LAUNCHER_VERSION_W);
+    win_sparkle_set_app_details(GAME_UPDATER_NAME_W, GAME_UPDATER_NAME_W, LAUNCHER_VERSION_W);
     win_sparkle_set_app_build_version(LAUNCHER_BUILD_W);
     win_sparkle_set_appcast_url(LAUNCHER_FEED);
     if (!win_sparkle_set_eddsa_public_key(LAUNCHER_KEY)) return 2;

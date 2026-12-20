@@ -229,6 +229,24 @@ static void saturn_standard() {
     CHECK(plan(l, f, saturn).steps.empty());
 }
 
+// The programs folder by two names (a test account's Programs, a link to Local\Programs where an earlier launcher put
+// itself): still the default place, so the files are looked for and moved as above.
+static void linked_programs() {
+    auto account = fresh("linked-programs");
+    auto local = account / "Local/Made Up Recomp", user = account / "Roaming/Made Up Recomp";
+    put(local / "launcher.ini", "[Launcher]\ndisc=C:\\discs\\game.cue\n");
+    put(local / "saves/backup.bin", "the save");
+    put(account / "Local/Programs/Made Up Recomp/5/Made Up Recomp.exe", "new exe");
+    put(account / "Local/Programs/Made Up Recomp/5/installed.txt", "");
+    system::link_folder(account / "Programs", account / "Local/Programs");
+    auto f = windows_facts(account, account / "Local/Programs/Made Up Recomp/5/Made Up Recomp.exe");
+    auto l = decide(f);
+    CHECK(l.mode == Mode::Standard && !l.chosen_folder && l.local == local && l.user == user);
+    run(plan(l, f, saturn), l.local / "moving.journal", l.logs / "moved.log");
+    CHECK(get(user / "launcher.ini").find("game.cue") != std::string::npos && get(user / "saves/backup.bin") == "the save");
+    system::remove_link(account / "Programs");
+}
+
 static void newer_from() {
     // The file being moved is the newer: it takes the name, and the one that was there is kept beside it.
     auto account = fresh("newer-from");
@@ -461,7 +479,7 @@ int main(int argc, char** argv) {
     if (argc != 2) { std::fprintf(stderr, "usage: test_core <empty folder>\n"); return 2; }
     base = fs::absolute(argv[1]);
     fs::create_directories(base);
-    for (auto test : {layouts, ps2_standard, saturn_standard, newer_from, ps2_portable, saturn_portable, linux_moves, linux_portable, copies,
+    for (auto test : {layouts, ps2_standard, saturn_standard, linked_programs, newer_from, ps2_portable, saturn_portable, linux_moves, linux_portable, copies,
                       interrupted, earlier, builds}) {
         try { test(); } catch (const std::exception& e) { std::fprintf(stderr, "exception: %s\n", e.what()); ++failures; }
     }

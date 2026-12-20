@@ -31,6 +31,13 @@ bool ready(const fs::path& build, const ReadyRule& rule) {
     return true;
 }
 
+std::string ready_edition(const fs::path& build) {
+    std::ifstream file(build / "ready");
+    std::string line;
+    if (!std::getline(file, line) || !std::getline(file, line)) return {};
+    return std::string(trimmed(line));
+}
+
 bool build_name(std::string_view name) {
     return name.size() == 16 && name.find_first_not_of("0123456789abcdef") == std::string_view::npos;
 }

@@ -334,8 +334,8 @@ Plan plan(const Layout& l, const Facts& f, const PlayerFiles& files) {
             add(Step::Link, old, l.local);
             p.told.push_back("Your saves, settings and build moved from " + text(old) + " to " + text(l.local) + ".");
         }
-        // PlayStation 2 on Linux, before v2: the tool cache.
-        const auto cache = f.cache_home / utf8(f.id);
+        // PlayStation games on Linux, before v2: the tool cache (or a folder of it).
+        const auto cache = f.legacy_tools.empty() ? f.cache_home / utf8(f.id) : f.cache_home / utf8(f.id) / f.legacy_tools;
         if (present(cache) && fs::is_directory(cache, ec)) {
             add(Step::Move, cache, l.tools);
             add(Step::Forget, l.installations, {});

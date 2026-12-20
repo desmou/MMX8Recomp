@@ -294,4 +294,98 @@ std::vector<Placed> place(const fs::path& chosen, std::span<const Want> wants, s
     });
     return out;
 }
+
+namespace {
+std::vector<std::string_view> ini_rows(std::string_view text) {
+    std::vector<std::string_view> rows;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find('\n', pos);
+        rows.push_back(text.substr(pos, end == std::string_view::npos ? std::string_view::npos : end - pos));
+        pos = end == std::string_view::npos ? text.size() : end + 1;
+    }
+    return rows;
+}
+// A row's key (lower case) and value, or an empty key for a row that sets none.
+std::pair<std::string, std::string> ini_row(std::string_view row) {
+    auto t = trim(row);
+    if (t.empty() || t[0] == '#' || t[0] == ';' || t[0] == '[') return {};
+    auto eq = t.find('=');
+    if (eq == std::string::npos) return {};
+    return {lower(trim(std::string_view(t).substr(0, eq))), trim(std::string_view(t).substr(eq + 1))};
+}
+fs::path utf8_path(const std::string& text) {
+    return fs::path(std::u8string(text.begin(), text.end()));
+}
+std::string path_utf8(const fs::path& path) {
+    auto text = path.u8string();
+    return std::string(text.begin(), text.end());
+}
+}
+
+Chosen chosen_discs(std::string_view text, std::span<const std::string> legacy) {
+    Chosen out;
+    for (auto row : ini_rows(text)) {
+        auto [key, value] = ini_row(row);
+        if (key.empty() || value.empty()) continue;
+        if (key == "disc" && out.chosen.empty()) out.chosen = utf8_path(value);
+        else if (key == "other_disc" || std::find(legacy.begin(), legacy.end(), key) != legacy.end()) {
+            auto path = utf8_path(value);
+            if (std::find(out.by_hand.begin(), out.by_hand.end(), path) == out.by_hand.end()) out.by_hand.push_back(path);
+        }
+    }
+    return out;
+}
+
+std::string with_chosen(std::string_view text, const Chosen& discs, std::span<const std::string> legacy, bool crlf) {
+    const char* end = crlf ? "\r\n" : "\n";
+    std::string lines;
+    if (!discs.chosen.empty()) lines += "disc=" + path_utf8(discs.chosen) + end;
+    for (const auto& other : discs.by_hand) lines += "other_disc=" + path_utf8(other) + end;
+    std::string out;
+    bool put = false;
+    for (auto row : ini_rows(text)) {
+        auto key = ini_row(row).first;
+        if (key == "disc" || key == "other_disc" || std::find(legacy.begin(), legacy.end(), key) != legacy.end()) {
+            if (!put) out += lines;
+            put = true;
+            continue;
+        }
+        out += row;
+        out += '\n';
+    }
+    if (!put) {
+        if (out.empty() && !lines.empty()) out = std::string("[Launcher]") + end;
+        out += lines;
+    }
+    return out;
+}
+
+Given given(std::span<const Placed> placed, std::span<const Want> wants, std::span<const DiscItems> items,
+            const fs::path& chosen, const PathText& setup_path, const PathText& play_path) {
+    Given out;
+    for (size_t i = 0; i < wants.size() && i < items.size(); ++i) {
+        fs::path image;
+        for (const auto& p : placed)
+            if (p.name == wants[i].name) image = p.image;
+        if (image.empty() && i == 0) image = chosen;
+        if (image.empty()) continue;
+        auto add = [&](std::span<const std::string_view> from, std::vector<std::string>& to, const PathText& text) {
+            for (auto item : from) {
+                std::string arg(item);
+                if (auto at = arg.find("{path}"); at != std::string::npos) arg.replace(at, 6, text(image));
+                to.push_back(arg);
+            }
+        };
+        add(items[i].setup, out.setup, setup_path);
+        add(items[i].play, out.play, play_path);
+        if (!items[i].env.empty()) {
+            auto& value = out.environment[std::string(items[i].env)];
+            value += (value.empty() ? "" : "|") + play_path(image);
+        }
+    }
+    for (const auto& item : items)
+        if (!item.env.empty()) out.environment.try_emplace(std::string(item.env));
+    return out;
+}
 }

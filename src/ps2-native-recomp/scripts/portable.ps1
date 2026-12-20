@@ -97,6 +97,10 @@ else {
     $busybox.Sha256 = '07bb1e5b095b00d68a695481f9240879f33c5724b40aa2308f999d54ed78f075'; $busybox.Size = 719360
 }
 $busybox.Url = "https://frippery.org/files/busybox/$($busybox.File)"
+# The same two files, with BusyBox's source for that version (GPL-2.0), in a release of this fork: frippery.org refused
+# every download (403) from 2026-12-19. Its own server is tried first; a copy from either is used only if its hash is the
+# pinned one.
+$busybox.Mirrors = @("https://github.com/desmou/ps2-native-recomp/releases/download/busybox-FRP-6075-g169694ebd/$($busybox.File)")
 # Space to have free on the drive: the zips plus the unpacked tools (measured 1.25 GB) plus room for wgpu and SDL2.
 $neededBytes = 2GB
 
@@ -122,29 +126,44 @@ function Is-Installed($tool) {
         (Test-Path -LiteralPath (Join-Path (Join-Path $Dir $tool.Name) $tool.Probe))
 }
 
-# Downloads $tool.Url to $dest. GitHub's servers time out now and then for some players, so a failed try is repeated (5 tries,
-# 5 seconds apart; every try continues the half-finished file). Only when the last one fails does the script stop, and then
-# it says how to fetch the file by hand (docs\fetch-retry.md).
+# Downloads $tool.Url to $dest, or one of $tool.Mirrors (the same file elsewhere) after it. GitHub's servers time out now
+# and then for some players, so a failed try is repeated (5 tries, 5 seconds apart; every try continues the half-finished
+# file). A server that refuses the file (an HTTP status from 400 to 499, such as 403 or 404) is not asked again: the next
+# place is. Only when the last place fails does the script stop, and then it says how to fetch the file by hand
+# (docs\fetch-retry.md).
 function Download-File($tool, [string]$dest) {
+    $urls = @($tool.Url)
+    if ($tool.ContainsKey('Mirrors')) { $urls += @($tool.Mirrors) }
     $tries = 5
-    for ($try = 1; $try -le $tries; $try++) {
-        try { Download-Once $tool $dest; return }
-        catch {
-            if ($try -lt $tries) {
-                Say "  $(($_.Exception.Message -split "`n")[0].Trim())"
-                Say "  trying again in 5 seconds (try $($try + 1) of $tries)"
-                Start-Sleep -Seconds 5
-                continue
+    for ($place = 0; $place -lt $urls.Count; $place++) {
+        $url = $urls[$place]
+        for ($try = 1; $try -le $tries; $try++) {
+            $script:refused = $false
+            try { Download-Once $tool $url $dest; return }
+            catch {
+                $last = $_.Exception.Message
+                if ($place -lt $urls.Count - 1 -and ($script:refused -or $try -eq $tries)) {
+                    Say "  $(($last -split "`n")[0].Trim())"
+                    Say "  trying the copy at $(([Uri]$urls[$place + 1]).Host)"
+                    break
+                }
+                if ($try -lt $tries -and -not $script:refused) {
+                    Say "  $(($last -split "`n")[0].Trim())"
+                    Say "  trying again in 5 seconds (try $($try + 1) of $tries)"
+                    Start-Sleep -Seconds 5
+                    continue
+                }
+                $hand = Join-Path $repo 'downloads'
+                Fail ($last + "`n  To get it by hand: open $($urls -join ' or ') in a browser, save the file as $($tool.File), " +
+                      "put it into $hand, then run this again (in the app: press Try again).")
             }
-            $hand = Join-Path $repo 'downloads'
-            Fail ($_.Exception.Message + "`n  To get it by hand: open $($tool.Url) in a browser, save the file as $($tool.File), " +
-                  "put it into $hand, then run this again (in the app: press Try again).")
         }
     }
 }
 
-# One try to download $tool.Url to $dest, continuing a half-finished <dest>.part when the server allows it.
-function Download-Once($tool, [string]$dest) {
+# One try to download $url to $dest, continuing a half-finished <dest>.part when the server allows it. A refusal (HTTP
+# 400 to 499) sets $script:refused.
+function Download-Once($tool, [string]$url, [string]$dest) {
     $part = "$dest.part"
     $total = [int64]$tool.Size
     $have = 0
@@ -152,7 +171,7 @@ function Download-Once($tool, [string]$dest) {
     if ($have -gt $total) { Remove-Item -LiteralPath $part -Force; $have = 0 }
     if ($have -eq $total) { Move-Item -LiteralPath $part -Destination $dest -Force; return }
 
-    $request = [Net.HttpWebRequest]::Create($tool.Url)
+    $request = [Net.HttpWebRequest]::Create($url)
     $request.UserAgent = 'ps2-native-recomp-portable'
     $request.Proxy = [Net.WebRequest]::GetSystemWebProxy()
     $request.Proxy.Credentials = [Net.CredentialCache]::DefaultCredentials
@@ -162,8 +181,14 @@ function Download-Once($tool, [string]$dest) {
     try { $response = $request.GetResponse() }
     catch {
         $detail = $_.Exception.Message
-        if ($_.Exception.InnerException) { $detail = $_.Exception.InnerException.Message }
-        Fail "Could not reach $($tool.Url)`n  $detail"
+        $web = $_.Exception.InnerException
+        if ($web) { $detail = $web.Message }
+        if ($web -is [Net.WebException] -and $web.Response) {
+            $status = [int]([Net.HttpWebResponse]$web.Response).StatusCode
+            if ($status -ge 400 -and $status -lt 500) { $script:refused = $true }
+            $web.Response.Close()
+        }
+        Fail "Could not reach $url`n  $detail"
     }
     try {
         $append = ($have -gt 0) -and ([int]$response.StatusCode -eq 206)

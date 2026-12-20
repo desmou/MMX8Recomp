@@ -5,6 +5,8 @@
 // A single-disc game's launcher never refuses an image itself: the setup checks it, so a format the launcher cannot
 // read (.chd) still reaches it. Identification is for games with several discs, to put each image in its place.
 #pragma once
+#include <functional>
+#include <map>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -61,4 +63,32 @@ std::vector<fs::path> beside(const fs::path& chosen, std::span<const std::string
 std::vector<Placed> place(const fs::path& chosen, std::span<const Want> wants, std::span<const fs::path> by_hand,
                           std::span<const std::string> formats);
 bool matches(const Identity&, const Want&, const Identity& chosen);
+
+// The discs a launcher that reads them while the game runs keeps in launcher.ini: the image the player chose (disc=) and
+// those chosen by hand (other_disc=, a line each). An earlier launcher's own keys for discs (legacy) are read as chosen
+// by hand too.
+struct Chosen {
+    fs::path chosen;
+    std::vector<fs::path> by_hand;
+    bool operator==(const Chosen&) const = default;
+};
+Chosen chosen_discs(std::string_view launcher_ini, std::span<const std::string> legacy_keys);
+// launcher.ini with those lines (disc= first) where the first of the earlier ones was, or at the end; the earlier ones
+// and the legacy keys' lines go, the rest stays.
+std::string with_chosen(std::string_view launcher_ini, const Chosen&, std::span<const std::string> legacy_keys, bool crlf);
+
+// What setup and the game are given for the discs placed: each disc's items in the wants' order, {path} its image (the
+// first disc's place taken by the chosen image when it was not placed), and the variables discs are given in (their
+// images '|' between them).
+struct DiscItems {
+    std::span<const std::string_view> setup, play;
+    std::string_view env;
+};
+struct Given {
+    std::vector<std::string> setup, play;
+    std::map<std::string, std::string> environment;
+};
+using PathText = std::function<std::string(const fs::path&)>;
+Given given(std::span<const Placed>, std::span<const Want>, std::span<const DiscItems>, const fs::path& chosen,
+            const PathText& setup_path, const PathText& play_path);
 }
