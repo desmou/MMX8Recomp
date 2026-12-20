@@ -129,6 +129,7 @@ set_disc_image() {
     say "Copying the disc image into the game folder (it is on another drive)"
     cp --reflink=auto "$from" "$to.part"
   fi
+  rm -f "$to"  # it may be another name of the image already (a setup stopped after this step), which mv refuses
   mv -f "$to.part" "$to"
 }
 
