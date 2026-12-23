@@ -1,0 +1,4 @@
+# The languages the characters of Mega Man X8 can speak, for the Voices setting (keys.ini voices, quick menu F1): the
+# disc's own, then the one add_voices.py takes from the player's Rockman X8 (Japan) disc. Copied to the game folder as
+# voices.txt, beside the voices.bin it makes there.
+voices English | Japanese

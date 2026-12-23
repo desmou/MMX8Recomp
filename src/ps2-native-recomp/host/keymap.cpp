@@ -203,6 +203,8 @@ std::string with_widescreen(const std::string &file_text, int shape) {
 std::string with_motion_blur(const std::string &file_text, bool on) { return with_line(file_text, "motionblur", std::string("motion_blur = ") + (on ? "on" : "off")); }
 std::string with_free_camera(const std::string &file_text, bool on) { return with_line(file_text, "freecamera", std::string("free_camera = ") + (on ? "on" : "off")); }
 std::string with_texture_pack(const std::string &file_text, bool on) { return with_line(file_text, "texturepack", std::string("texture_pack = ") + (on ? "on" : "off")); }
+std::string voices_word(const std::string &name) { return squash(name); }
+std::string with_voices(const std::string &file_text, const std::string &name) { return with_line(file_text, "voices", "voices = " + voices_word(name)); }
 std::string with_sharp_2d(const std::string &file_text, int sharp) { return with_line(file_text, "sharp2d", std::string("sharp_2d = ") + sharp_2d_word(sharp)); }
 
 bool is_reserved(int input) {
@@ -355,6 +357,10 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             if (v == "on" || v == "1" || v == "yes") config.texture_pack = 1;
             else if (v == "off" || v == "0" || v == "no") config.texture_pack = 0;
             else bad("texture_pack is on or off, ignored");
+            continue;
+        }
+        if (name == "voices") {
+            config.voices = voices_word(value);  // (which names there are depends on the game: window.cpp)
             continue;
         }
         if (name == "stickdeadzone") {
@@ -543,6 +549,10 @@ std::string default_file_text() {
         "# when the game starts; without one nothing changes. off keeps the game's own textures. The quick menu (F1) switches it while\n"
         "# you play and writes it here. --no-texture-pack wins over on.\n"
         "# texture_pack = on\n"
+        "\n# Voices: the language the characters speak, in a game that can take it from a second disc (its folder names the languages in\n"
+        "# voices.txt); the text stays as it is. The game's own language is the default. Read when the game starts. The quick menu (F1)\n"
+        "# writes it here for the next start. --voices wins over it.\n"
+        "# voices = english\n"
         "\n# How pictures wait for the screen. fast: the newest picture at each refresh, with no tearing and no waiting (the default).\n"
         "# on: every picture waits for a refresh (the steadiest motion, a little more delay). off: each picture at once (the least\n"
         "# delay, and a tear line can show). The quick menu (F1) switches it while you play and writes it here.\n"

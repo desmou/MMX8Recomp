@@ -87,6 +87,16 @@ def with_other_tabs():
     return profile
 
 
+def with_added_disc():
+    """A game that takes its songs from another country's disc: a setting on Audio, and the disc added to the finished build."""
+    profile = with_other_tabs()
+    del profile["editions"]
+    profile["added_disc"] = {"name": "songs", "label": "French songs", "disc": "Exemple Quête (France)", "serial": "SLES-54321",
+                             "file": "{region}/{game_dir}/songs.bin", "missing": "French needs your Exemple Quête (France) disc.",
+                             "note": "Used when the game next starts."}
+    return profile
+
+
 def without_options():
     """The third shape: no settings of the game's own, ISO only, a large RECOMP line, three emblems and no backdrop."""
     profile = example()
@@ -210,13 +220,16 @@ def saturn():
     profile["art"]["picture"][0]["items"] += [
         {"kind": "round", "box": [550, 68, 236, 236], "from": "#ff78969c", "to": "#ff263a40", "angle": 60},
         {"kind": "round", "box": [578, 96, 180, 180], "from": "#ff166070", "to": "#ff031016", "angle": 75},
-        {"kind": "arc", "box": [600, 100, 12, 12], "start": 0, "sweep": 360, "width": 1.4, "color": "#c8c8f4f0"}]
+        {"kind": "arc", "box": [600, 100, 12, 12], "start": 0, "sweep": 360, "width": 1.4, "color": "#c8c8f4f0"},
+        # (a ring turned about its box's centre, and a glow from a point off its centre)
+        {"kind": "arc", "box": [480, 152, 376, 88], "start": 180, "sweep": 180, "width": 2, "color": "#9646a0c4", "turn": -16},
+        {"kind": "glow", "box": [576, 104, 184, 184], "center": "#ffa8e8fa", "edge": "#ff18468e", "focus": [634, 156]}]
     return profile
 
 
 class Profile(unittest.TestCase):
     def test_the_examples_are_accepted(self):
-        for profile in (example(), with_other_tabs(), without_options(), playstation(), saturn()):
+        for profile in (example(), with_other_tabs(), with_added_disc(), without_options(), playstation(), saturn()):
             self.assertIs(recomp_profile.check(profile), profile)
 
     def test_malformed_profiles_are_refused(self):
@@ -308,6 +321,19 @@ class Profile(unittest.TestCase):
         # (a mod keeps a memory card of its own: only a console whose games keep one has editions)
         bad["saturn: an edition"] = saturn()
         bad["saturn: an edition"]["editions"] = [{"id": "x", "name": "X", "folder": "X", "memory_card": "x.ps2"}]
+        for what, change in {
+            "no text": lambda p: p["added_disc"].pop("note"),
+            "the game's own disc's name": lambda p: p["added_disc"].update(name="game"),
+            "a serial without its dash": lambda p: p["added_disc"].update(serial="SLES54321"),
+            "a file outside the build": lambda p: p["added_disc"].update(file="{user}/songs.bin"),
+            "no setting on Audio": lambda p: p["options"].pop(2),
+        }.items():
+            profile = with_added_disc()
+            change(profile)
+            bad["added disc: " + what] = profile
+        # (a game that reads its discs while it runs is given them there: its setup adds nothing)
+        bad["saturn: an added disc"] = saturn()
+        bad["saturn: an added disc"]["added_disc"] = with_added_disc()["added_disc"]
         for what, profile in bad.items():
             with self.subTest(what), self.assertRaises(ValueError):
                 recomp_profile.check(profile)
@@ -316,13 +342,15 @@ class Profile(unittest.TestCase):
         """One disc unless the profile lists them; the templates may name only the profile's discs."""
         self.assertEqual(recomp_profile.discs(example()),
                          [{"name": "game", "label": "Example Quest (Europe)", "products": [], "number": 0, "required": True,
-                           "setup": [], "play": [], "env": "", "legacy": [], "missing": ""}])
+                           "setup": [], "play": [], "env": "", "legacy": [], "missing": "", "chosen": "", "env_legacy": []}])
         four = example()
         four["discs"] = [{"name": f"disc{n}", "label": f"Disc {n}", "number": n} for n in range(1, 5)]
         recomp_profile.check(four)
         self.assertEqual([d["required"] for d in recomp_profile.discs(four)], [True, False, False, False])
         header = recomp_profile.commands_header(four).decode()
-        self.assertIn('Disc{"disc3", "Disc 3", "", 3, false, disc_setup_2, disc_play_2, "", "", ""},', header)
+        self.assertIn('Disc{"disc3", "Disc 3", "", 3, false, disc_setup_2, disc_play_2, "", "", "", "", ""},', header)
+        # (the other discs are looked for, and added, as the kinds setup reads, unless the game reads more for them)
+        self.assertIn('inline constexpr std::array<std::string_view, 3> other_disc_formats{{"cue", "bin", "iso"}};', header)
         # A console whose discs are read while the game runs: each disc's arguments, the first's and the others'.
         two = saturn()
         header = recomp_profile.commands_header(recomp_profile.check(two)).decode()
@@ -340,11 +368,66 @@ class Profile(unittest.TestCase):
         self.assertIn("inline constexpr std::array<int, 3> controls_widths{{150, 150, 250}};", header)
         self.assertIn("controls_heading = 128, controls_first = 162, controls_step = 34, controls_rule = 160;", header)
         self.assertIn('inline constexpr std::string_view kept_disc = "";', header)
+        # (other discs of more kinds than setup reads, and an earlier launcher's variables for them, cleared as it starts)
+        more = saturn()
+        more["other_disc_formats"] = ["cue", "bin", "mds", "mdf", "iso"]
+        more["discs"][1]["env_legacy"] = ["TEST_OLD_DISC", "TEST_OTHER"]
+        checked = recomp_profile.check(more)
+        header = recomp_profile.commands_header(checked).decode()
+        self.assertIn('other_disc_formats{{"cue", "bin", "mds", "mdf", "iso"}};', header)
+        self.assertIn('"TEST_OLD_DISC|TEST_OTHER"},', header)
+        self.assertIn('#define GAME_OTHER_DISC_PATTERN_W L" (*.cue, *.bin, *.mds, *.mdf, *.iso)\\0*.cue;*.bin;*.mds;*.mdf;*.iso\\0"',
+                      recomp_profile.header(checked).decode())
+        self.assertIn('other_disc_patterns = "cue;bin;mds;mdf;iso";', recomp_profile.linux_header(checked).decode())
+        for what, change in {"a kind the launcher cannot tell": ["chd"], "twice": ["cue", "cue"], "none": [], "a word": "cue"}.items():
+            bad = saturn()
+            bad["other_disc_formats"] = change
+            with self.subTest(what), self.assertRaises(ValueError):
+                recomp_profile.check(bad)
+        bad = saturn()
+        bad["discs"][1]["env_legacy"] = ["lower_case"]
+        with self.assertRaises(ValueError):
+            recomp_profile.check(bad)
+        bad = example()
+        bad["other_disc_formats"] = ["iso"]
+        with self.assertRaises(ValueError):
+            recomp_profile.check(bad)
+        # (of several discs, the player is asked for the first by its label; of one, for the disc)
+        self.assertIn('#define GAME_DISC_NOUN "Disc 1"', recomp_profile.linux_header(two).decode())
+        self.assertIn('#define GAME_DISC_NOUN_W L"Disc 1"', recomp_profile.header(two).decode())
+        self.assertIn('#define GAME_DISC_NOUN "disc"', recomp_profile.linux_header(recomp_profile.check(example())).decode())
+        # (an arc's turn and a glow's focus follow their other numbers; a glow without one spreads from its box's centre)
+        art = recomp_profile.header(two).decode()
+        self.assertIn("{480.0f, 152.0f, 376.0f, 88.0f, 180.0f, 180.0f, 2.0f, -16.0f}", art)
+        self.assertIn("{576.0f, 104.0f, 184.0f, 184.0f, 634.0f, 156.0f}", art)
+        self.assertIn("{600.0f, 100.0f, 12.0f, 12.0f, 0.0f, 360.0f, 1.4f, 0.0f}", art)
+        self.assertIn("{492.0f, 28.0f, 350.0f, 300.0f, 667.0f, 178.0f}", recomp_profile.linux_header(two).decode())
+        bad = saturn()
+        bad["art"]["picture"][0]["items"][-1]["focus"] = [634]
+        with self.assertRaises(ValueError):
+            recomp_profile.check(bad)
         settings = recomp_profile.settings_header(two).decode()
         self.assertIn('"features.smooth_motion"', settings)
-        self.assertIn('"--smooth-motion=menu", "smooth_motion"}', settings)
+        # (an earlier launcher's values that are not the game's, written as pairs; only beside moved_from)
+        moved = saturn()
+        moved["settings"][0]["moved_values"] = {"1": "0", "0": "1"}
+        self.assertIn('"smooth_motion", "1=0|0=1", {}}', recomp_profile.settings_header(recomp_profile.check(moved)).decode())
+        del moved["settings"][0]["moved_from"]
+        with self.assertRaises(ValueError):
+            recomp_profile.check(moved)
+        self.assertIn('"--smooth-motion=menu", "smooth_motion", "", {}}', settings)
         self.assertEqual([s["name"] for s in recomp_profile.settings(two)],
-                         ["window", "aspect", "vsync", "scaling", "smooth", "controller"])
+                         ["window", "window_size", "scaling_mode", "aspect", "vsync", "crt_output", "crt_screen", "rumble",
+                          "run_ahead", "touch_controls", "scaling_filter", "smooth", "controller"])
+        # (a value taken once from an earlier version's keys: moves, written as a table of core::Move)
+        self.assertIn('core::Move{assign_2, "2", assign_3},', settings)
+        self.assertIn('"widescreen", "", moves_3},', settings)
+        for bad_move in ({"when": [], "value": "1"}, {"when": [["settings.ini", "features.x", "1"]], "value": "9"},
+                         {"when": [["nowhere", "x", "1"]], "value": "1"}, {"value": "1"}):
+            moving = saturn()
+            moving["settings"][0]["moves"] = [bad_move]
+            with self.subTest(bad_move), self.assertRaises(ValueError):
+                recomp_profile.check(moving)
         self.assertEqual(recomp_profile.template([{"if": "disc:disc2", "then": ["--disc", "{disc:disc2}"]}], four, "t"),
                          ["\x01?disc:disc2", "--disc", "{disc:disc2}", "\x01."])
         for items in (["{disc:disc5}"], [{"if": "!disc:disc5", "then": ["x"]}]):
@@ -465,7 +548,7 @@ class Sources(unittest.TestCase):
                    '#define LAUNCHER_SUPPORT_SHA L"0"\n#define LAUNCHER_VERSION_W L"1.0.0"\n'
                    '#define LAUNCHER_BUILD_NUMBER 1\n#define LAUNCHER_BUILD_W L"1"\n'
                    '#define LAUNCHER_RELEASES_W L"https://example.invalid/releases"\n')
-        for shape in (example, with_other_tabs, without_options, playstation, saturn):
+        for shape in (example, with_other_tabs, with_added_disc, without_options, playstation, saturn):
             with self.subTest(shape.__name__), tempfile.TemporaryDirectory() as work:
                 Path(work, "game.h").write_bytes(recomp_profile.header(shape()))
                 Path(work, "game_settings.h").write_bytes(recomp_profile.settings_header(recomp_profile.check(shape())))

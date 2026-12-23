@@ -88,6 +88,15 @@ struct Given {
     std::vector<std::string> setup, play;
     std::map<std::string, std::string> environment;
 };
+// A file's name (UTF-8) in at most `room` letters, for a line of a fixed width: a longer one keeps its extension and
+// the start and end of the rest, with "…" between.
+size_t letters(std::string_view utf8);
+std::string shortened(std::string_view name, size_t room);
+// head + name + tail, the name shortened only as far as the line needs to be no wider than `width` by `measure` (the
+// window's own font; no measure: never shortened), and to 8 letters at most.
+using Measure = std::function<float(std::string_view)>;
+std::string fitted(std::string_view head, std::string_view name, std::string_view tail, const Measure& measure, float width);
+
 using PathText = std::function<std::string(const fs::path&)>;
 Given given(std::span<const Placed>, std::span<const Want>, std::span<const DiscItems>, const fs::path& chosen,
             const PathText& setup_path, const PathText& play_path);

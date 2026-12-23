@@ -82,6 +82,11 @@ struct Options {
     // in place of the game's textures. texture_pack_files is written by gpu.cpp for the quick menu: how many pictures the folder holds.
     std::atomic<bool> texture_pack{true};
     std::atomic<int> texture_pack_files{0};
+    // Voices (docs/second-disc.md), for a game whose folder names two languages (voices.txt): the game's own and that of a second disc of
+    // the player's. Chosen before the game starts: --voices, else the 'voices' line of keys.ini. voices_added: that disc's file is there.
+    std::string voices_names[2];
+    int voices = -1;  // 0 the game's own, 1 the second disc's, -1 not chosen (the game's own)
+    bool voices_added = false;
     unsigned language = 0;  // --language: the console's language the game reads (1 English ... 7 Portuguese); 0 leaves PS2_LANGUAGE in charge
     bool rate_forced = false;
     std::uint64_t max_frames = 0;

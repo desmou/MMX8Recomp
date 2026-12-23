@@ -47,8 +47,9 @@ inline std::vector<core::disc::DiscItems> items() {
     for (const auto& d : game::commands::discs) out.push_back({d.setup, d.play, d.env});
     return out;
 }
+// The images looked at beside the chosen disc for the others (other_disc_formats: those the game reads for them).
 inline std::vector<std::string> formats() {
-    return {game::commands::disc_formats.begin(), game::commands::disc_formats.end()};
+    return {game::commands::other_disc_formats.begin(), game::commands::other_disc_formats.end()};
 }
 inline std::string text_of(const fs::path& p) {
     auto u = p.u8string();
@@ -87,33 +88,59 @@ inline std::vector<core::disc::Placed> in_drive(std::vector<core::disc::Placed> 
 inline core::disc::Given given(core::disc::Chosen discs, const fs::path& chosen, const core::disc::PathText& setup_path,
                                const core::disc::PathText& play_path) {
     discs.chosen = chosen;
-    return core::disc::given(in_drive(placed(discs), chosen), wants(), items(), chosen, setup_path, play_path);
+    auto out = core::disc::given(in_drive(placed(discs), chosen), wants(), items(), chosen, setup_path, play_path);
+    // (an earlier launcher's variables for the discs are cleared, so the game is given only these: env_legacy)
+    for (const auto& d : game::commands::discs)
+        for (auto& name : split(d.env_legacy))
+            if (!name.empty()) out.environment.try_emplace(name);
+    return out;
 }
-// The status line's note: the first disc the game takes that was not found, with the profile's words for it.
+// The status line's note: the profile's words for the disc chosen, then for the first disc the game takes that was not
+// found.
 inline std::string note(const core::disc::Chosen& discs) {
     if (!in_play || !several || !there(discs.chosen)) return {};
     auto found = placed(discs);
+    std::string out;
+    for (const auto& d : game::commands::discs)
+        for (const auto& p : found)
+            if (p.name == d.name && p.image == discs.chosen && out.empty()) out = std::string(d.chosen);
     for (const auto& d : game::commands::discs) {
         bool here = false;
         for (const auto& p : found) here = here || p.name == d.name;
-        if (!here && !d.missing.empty()) return std::string(d.missing);
+        if (!here && !d.missing.empty()) return out + (out.empty() ? "" : " ") + std::string(d.missing);
     }
-    return {};
+    return out;
 }
 // The Build page's list: each disc, and where it was found (the one chosen, one added by hand, one beside it) or not.
-inline std::vector<std::string> listing(const core::disc::Chosen& discs) {
+// Each disc's line in three parts: its label, the file found for it (or what was not), where it was found.
+struct Entry {
+    std::string head, name, tail;
+};
+inline std::vector<Entry> entries(const core::disc::Chosen& discs) {
     auto found = placed(discs);
-    std::vector<std::string> lines;
+    std::vector<Entry> out;
     for (const auto& d : game::commands::discs) {
-        std::string line = std::string(d.label) + ":  ";
+        Entry e{std::string(d.label) + ":  ", "", ""};
         const core::disc::Placed* at = nullptr;
         for (const auto& p : found)
             if (p.name == d.name) at = &p;
-        if (at) line += text_of(at->image.filename()) + (at->image == discs.chosen ? "" : at->by_hand ? "  (added)" : "  (beside it)");
-        else line += there(discs.chosen) ? "not found" : "none chosen";
-        lines.push_back(line);
+        if (at) {
+            e.name = text_of(at->image.filename());
+            e.tail = at->image == discs.chosen ? "" : at->by_hand ? "  (added)" : "  (beside it)";
+        } else
+            e.head += there(discs.chosen) ? "not found" : "none chosen";
+        out.push_back(std::move(e));
     }
+    return out;
+}
+// One line for each disc, no wider than `width` by the window's `measure` (a long file name shortened in its middle).
+inline std::vector<std::string> listing(const std::vector<Entry>& list, const core::disc::Measure& measure = {}, float width = 0) {
+    std::vector<std::string> lines;
+    for (const auto& e : list) lines.push_back(core::disc::fitted(e.head, e.name, e.tail, measure, width));
     return lines;
+}
+inline std::vector<std::string> listing(const core::disc::Chosen& discs, const core::disc::Measure& measure = {}, float width = 0) {
+    return listing(entries(discs), measure, width);
 }
 // A disc chosen by hand: whether it takes a place no other disc had (then it is worth keeping).
 inline bool adds(const core::disc::Chosen& discs, const fs::path& image) {

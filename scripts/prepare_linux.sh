@@ -3,12 +3,14 @@
 # compiler, CMake, Ninja, Python and SDL2 of the system (the Windows worker, prepare_windows.ps1, downloads its own; a
 # Linux system installs them from its packages). It prints "progress <0-1> <step>" lines between the tools' own output.
 #
-#   prepare_linux.sh --build-root <dir> (--image <file> | --reuse <folder>) [--built]
+#   prepare_linux.sh --build-root <dir> (--image <file> | --reuse <folder>) [--built] [--added-disc <file> [--add-only]]
 #
 #   --image <file>      the player's .iso (first setup, or a new copy)
 #   --reuse <folder>    build from the disc image an earlier installation kept, instead of --image
 #   --build-root <dir>  where the installation goes: <dir>/SLUS-20960 is made and filled
 #   --built             the launcher found a finished build: return at once when the same image is given again
+#   --added-disc <file> the player's Rockman X8 (Japan) .iso: its voices are added to the build (add_voices.py)
+#   --add-only          only that, for the finished build
 #   --check-tools       only check that the build's tools and libraries are installed
 #
 # Steps: check that the image is the USA disc (check_disc.py), check the tools, copy the translator's source into the
@@ -32,13 +34,15 @@ on_exit() {
 }
 trap on_exit EXIT
 
-image= reuse= build_root= built=0 check_tools=0
+image= reuse= build_root= built=0 check_tools=0 added_disc= add_only=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --image) image="${2:?--image needs a file}"; shift ;;
     --reuse) reuse="${2:?--reuse needs a folder}"; shift ;;
     --build-root) build_root="${2:?--build-root needs a folder}"; shift ;;
     --built) built=1 ;;
+    --added-disc) added_disc="${2:?--added-disc needs a file}"; shift ;;
+    --add-only) add_only=1 ;;
     --check-tools) check_tools=1 ;;
     *) fail "unknown option $1" ;;
   esac
@@ -133,6 +137,28 @@ set_disc_image() {
   mv -f "$to.part" "$to"
 }
 
+# add_voices.py, its lines shown as they come; the last one is the reason when it stops.
+voices_script() {
+  local code=0 lines
+  lines="$(mktemp)"
+  python3 -I "$here/add_voices.py" "$@" | tee "$lines" || code=$?
+  local reason
+  reason="$(tail -n 1 "$lines")"
+  rm -f "$lines"
+  if [ "$code" = 3 ]; then failed=1; say "wrong-input voices $reason"; say "Linux setup: $reason"; exit 3; fi
+  [ "$code" = 0 ] || fail "${reason:-The voices could not be taken from the disc.}"
+}
+
+# The voices of an earlier installation, for a build that has none yet: of the one built from, else the newest beside this one.
+copy_earlier_voices() {
+  local earlier="${1:+$1/games/$Game/voices.bin}"
+  [ ! -f "$voices" ] || return 0
+  if [ -z "$earlier" ] || [ ! -f "$earlier" ]; then
+    earlier="$(ls -t "$(dirname "$root")"/*/"$Serial/games/$Game/voices.bin" 2> /dev/null | head -n 1 || true)"
+  fi
+  [ -z "$earlier" ] || set_disc_image "$earlier" "$voices"
+}
+
 cache="${MMX8_TOOL_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/mega-man-x8-recomp}"
 tool_bin="$cache/bin"
 if [ "$check_tools" = 1 ]; then check_tools; say "The build's tools are installed."; exit 0; fi
@@ -147,6 +173,26 @@ game_folder="$region/games/$Game"
 disc="$game_folder/disc.iso"
 marker="$region/ready"
 stamp_file="$region/verified-input.txt"
+voices="$game_folder/voices.bin"
+
+if [ -n "$added_disc" ]; then
+  step 0.01 "Checking your Rockman X8 (Japan) disc"
+  [ -f "$added_disc" ] || fail "The disc image is not there: $added_disc"
+  added_disc="$(realpath "$added_disc")"
+  voices_script --check "$added_disc"
+fi
+if [ "$add_only" = 1 ]; then
+  [ -n "$added_disc" ] || fail "Give the disc to add (--added-disc)."
+  [ -f "$marker" ] || fail "Set the game up first, then add this disc."
+fi
+# The finished build stays as it is, whatever comes of this.
+add_to_finished_build() {
+  exec 9> "$region/build.lock"
+  if command -v flock > /dev/null && ! flock -n 9; then fail "Another setup is building this installation. Wait for it to finish."; fi
+  voices_script "$disc" "$added_disc" "$voices" 0.05 1
+  exit 0
+}
+if [ "$add_only" = 1 ]; then add_to_finished_build; fi
 
 step 0.02 "Checking the disc image ($Serial)"
 stamp=
@@ -154,7 +200,10 @@ if [ -n "$image" ]; then
   [ -f "$image" ] || fail "The disc image is not there: $image"
   image="$(realpath "$image")"
   stamp="$image|$(stat -c '%s|%Y' "$image")"
-  if [ "$built" = 1 ] && [ -f "$marker" ] && [ "$(cat "$stamp_file" 2> /dev/null)" = "$stamp" ]; then step 1 "Already built"; exit 0; fi
+  if [ "$built" = 1 ] && [ -f "$marker" ] && [ "$(cat "$stamp_file" 2> /dev/null)" = "$stamp" ]; then
+    if [ -n "$added_disc" ]; then add_to_finished_build; fi
+    step 1 "Already built"; exit 0
+  fi
   checked="$image"
 else
   checked="$(realpath "$reuse")/games/$Game/disc.iso"
@@ -190,6 +239,9 @@ else
     done
   fi
 fi
+
+if [ -n "$added_disc" ]; then voices_script "$disc" "$added_disc" "$voices" 0.04 0.15
+else copy_earlier_voices "${reuse:+$(realpath "$reuse")}"; fi
 
 # Files saved by hand, for a PC without internet: the library downloads under their own names.
 downloads="$region/downloads"

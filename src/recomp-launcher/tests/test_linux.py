@@ -34,17 +34,26 @@ RUNTIME_ID = "0123456789abcdef"
 WORKER = r"""#!/usr/bin/env bash
 set -e
 { printf 'worker %s\n' "$*"; printf 'cwd %s\ntools %s\npid %s\n' "$PWD" "${EXQ_TOOL_CACHE:-}" "$$"; } >> "$EXQ_TEST_RECORD"
-root= image= reuse= patch=
+root= image= reuse= patch= added= add_only=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --build-root) root="$2"; shift ;;
     --image) image="$2"; shift ;;
     --reuse) reuse="$2"; shift ;;
     --patch) patch="$2"; shift ;;
+    --added-disc) added="$2"; shift ;;
+    --add-only) add_only=1 ;;
     --check-tools) echo "Every tool is there."; exit 0 ;;
   esac
   shift
 done
+add() {
+  if [ "$(cat "$added")" = wrong ]; then
+    echo "wrong-input songs That is not the French disc."; echo "Linux setup: That is not the French disc."; exit 3
+  fi
+  echo "progress 0.7 Taking the songs"; cp "$added" "$root/SLES-12345/games/exq/songs.bin"
+}
+if [ "$add_only" = 1 ]; then add; echo "progress 1 The songs are added"; exit 0; fi
 from="${image:-$reuse/games/exq/disc.iso}"
 if [ "$(cat "$from")" = wrong ]; then
   echo "wrong-input game That is not the disc."; echo "Linux setup: That is not the disc."; exit 3
@@ -63,6 +72,7 @@ GAME
 chmod +x "$region/build/native-exq/ps2run"
 echo SLES-12345 > "$region/ready"
 [ -z "$patch" ] || echo hard20 >> "$region/ready"
+[ -z "$added" ] || add
 echo "progress 1 Ready to play"
 """
 # The same for a Saturn game read while it runs: its build is the program alone, the discs given to it as it starts.
@@ -432,6 +442,55 @@ for name in [n for n in vars(LinuxLauncher) if n.startswith("test_")]:
 
 @unittest.skipUnless(TOOLS and compiler() and RUNS,
                      "set RECOMP_LAUNCHER_LINUX_TOOLS, a Linux-targeting clang++ and (on Windows) RECOMP_LAUNCHER_WSL")
+class AddedDiscLauncher(LinuxLauncher):
+    """The program of a made-up game that takes its songs from another country's disc (test_profile.with_added_disc)."""
+    shape = staticmethod(test_profile.with_added_disc)
+
+    def test_commands(self):
+        usage = self.sh("songs", '"$D/$P" help')
+        self.assertIn("example-quest-recomp add-disc <Exemple Quête (France).iso>", usage)
+        self.assertIn("French songs, from your Exemple Quête (France) disc (SLES-54321)", usage)
+
+    def test_the_disc_added_to_a_finished_build(self):
+        songs = f'"$HOME/.local/share/$P/Installations/{RUNTIME_ID}/SLES-12345/games/exq/songs.bin"'
+        installed = '"$HOME/.local/bin/$P"'
+        self.sh("later", 'printf french > "$D/fr.iso"; printf wrong > "$D/other.iso"')
+        self.assertIn("Set the game up first, then add this disc.", self.sh("later", '"$D/$P" add-disc "$D/fr.iso"', code=1))
+        self.sh("later", '"$D/$P" setup "$D/disc.cue"; : > "$R"')
+        out = self.sh("later", f'{installed} add-disc "$D/other.iso"', code=3)
+        self.assertIn("Linux setup: That is not the French disc.", out)
+        self.sh("later", f"test ! -e {songs}")
+        self.assertIn("French songs: added.", self.sh("later", f'{installed} add-disc "$D/fr.iso"; test "$(cat {songs})" = french'))
+        region = f"{self.root}/later/home/.local/share/{self.id}/Installations/{RUNTIME_ID}/SLES-12345"
+        self.assertIn(f"--reuse {region} --built --added-disc {self.root}/later/dl/fr.iso --add-only\n", self.sh("later", 'cat "$R"'))
+        # (the build is still the finished one, and nothing asks for the disc again)
+        self.assertEqual(self.sh("later", f"{installed} --prepare-content"), "progress 1 Already built\n")
+
+    def test_recomplauncher_gives_it(self):
+        env = 'export RECOMPLAUNCHER=1 RECOMPLAUNCHER_DATA="$T/data"; '
+        songs = f'"$T/data/Installations/{RUNTIME_ID}/SLES-12345/games/exq/songs.bin"'
+        out = self.sh("managed", env + 'printf french > "$D/fr.iso"; "$D/$P" --prepare-content --game="$D/disc.cue" --added-disc="$D/fr.iso"; '
+                                       f'test -s {songs}; rm {songs}')
+        self.assertIn("progress 0.7 Taking the songs", out)
+        self.assertNotIn("--add-only", self.sh("managed", 'cat "$R"'))
+        self.sh("managed", env + f'"$D/$P" --prepare-content --added-disc=; test ! -e {songs}')
+        self.sh("managed", env + f'"$D/$P" --prepare-content --added-disc="$D/fr.iso"; test -s {songs}')
+        self.assertIn("--add-only\n", self.sh("managed", 'cat "$R"'))
+
+    def test_the_window(self):
+        self.sh("window", '"$D/$P" setup --portable --no-shortcut "$D/disc.cue"; printf french > "$D/fr.iso"')
+        self.sh("window", '"$D/$P" --screenshot "$T/before"; "$D/$P" add-disc "$D/fr.iso"; "$D/$P" --screenshot "$T/after"\n'
+                          'for p in audio build; do test -s "$T/before-$p.png"; ! cmp -s "$T/before-$p.png" "$T/after-$p.png"; done\n'
+                          'cmp "$T/before-graphics.png" "$T/after-graphics.png"')
+
+
+for name in [n for n in vars(LinuxLauncher) if n.startswith("test_")]:
+    if name not in vars(AddedDiscLauncher):
+        setattr(AddedDiscLauncher, name, None)  # (checked for the game without one)
+
+
+@unittest.skipUnless(TOOLS and compiler() and RUNS,
+                     "set RECOMP_LAUNCHER_LINUX_TOOLS, a Linux-targeting clang++ and (on Windows) RECOMP_LAUNCHER_WSL")
 class SaturnLauncher(LinuxLauncher):
     """The program of a made-up Saturn game on two discs (test_profile.saturn): read while it runs, its settings in the
     game's own settings.ini."""
@@ -456,7 +515,8 @@ class SaturnLauncher(LinuxLauncher):
         self.assertEqual(self.sh("discs", f"cat {data}/launcher.ini"), f"[Launcher]\ndisc={one}\n")
 
         # Settings for a run are kept in the game's settings.ini, where its own menu reads them.
-        self.sh("discs", '"$HOME/.local/bin/$P" play --aspect=16:9 --smooth-motion=120 --controller=3d --scaling=menu')
+        self.sh("discs", '"$HOME/.local/bin/$P" play --aspect=16:9 --smooth-motion=120 --controller=3d --scaling-mode=whole '
+                         '--rumble=low --scaling-filter=crt-royale')
         game = self.sh("discs", 'cat "$R.game"').splitlines()
         self.assertEqual(game[0], f"cwd {self.root}/discs/home/.local/share/{self.id}")
         args = [line[4:] for line in game if line.startswith("arg ")]
@@ -464,9 +524,10 @@ class SaturnLauncher(LinuxLauncher):
         self.assertIn("--widescreen", args)
         self.assertIn(f"EXD_TOOL_CACHE={self.root}/discs/home/.local/share/{self.id}/Tools", game)
         ini = self.sh("discs", f"cat {data}/settings.ini")
-        for line in ("[features]", "widescreen=1", "smooth_motion=2", "analog_pad=2"):
+        for line in ("[features]", "widescreen=1", "smooth_motion=2", "analog_pad=2", "scaling_mode=1", "rumble=2",
+                     "scaling_filter=4"):
             self.assertIn(line + "\n", ini)
-        self.assertNotIn("display_scaling", ini)  # (menu: as the game's menu left it)
+        self.assertNotIn("window_mode", ini)  # (the window for a run alone: put back as it was)
         self.assertEqual(self.sh("discs", f"cat {data}/launcher.ini"), f"[Launcher]\ndisc={one}\n")
 
         # RecompLauncher's words name the discs for its run alone; an empty one is an optional disc not given.
@@ -485,16 +546,19 @@ class SaturnLauncher(LinuxLauncher):
     def test_settings_an_earlier_launcher_kept_are_moved(self):
         self.discs("moved")
         data = '"$HOME/.local/share/$P"'
+        # (and the game's own keys from before its settings had the standard's names)
         self.sh("moved", f'mkdir -p {data}; printf "disc=$D/Diver (Disc 1).iso\\nwidescreen=1\\nsmooth_motion=1\\nfullscreen=1\\n" '
-                         f'> {data}/launcher.ini; printf "[features]\\nsmooth_motion=2\\n" > {data}/settings.ini; '
-                         '"$D/$P" setup "$D/Diver (Disc 1).iso"')
-        # (moved when the settings are first read: the window, or Play; the value the game's file has already kept)
+                         f'> {data}/launcher.ini; printf "[features]\\nsmooth_motion=2\\ndisplay_scaling=2\\ndisplay_shape=1\\n'
+                         f'display_borderless=1\\n" > {data}/settings.ini; "$D/$P" setup "$D/Diver (Disc 1).iso"')
+        # (moved when the settings are first read: the window, or Play; the value the game's file has already kept; full
+        # screen as borderless, Borderless; Smooth, the Smooth scaling filter; square pixels left to the game, the file
+        # saying widescreen)
         self.sh("moved", '"$HOME/.local/bin/$P" play')
-        self.assertEqual(self.sh("moved", f"cat {data}/launcher.ini"),
-                         f"disc={self.root}/moved/dl/Diver (Disc 1).iso\nfullscreen=1\n")
-        self.assertEqual(self.sh("moved", f"cat {data}/settings.ini"), "[features]\nsmooth_motion=2\nwidescreen=1\n")
+        self.assertEqual(self.sh("moved", f"cat {data}/launcher.ini"), f"disc={self.root}/moved/dl/Diver (Disc 1).iso\n")
+        self.assertEqual(self.sh("moved", f"cat {data}/settings.ini"),
+                         "[features]\nsmooth_motion=2\ndisplay_scaling=\ndisplay_shape=1\ndisplay_borderless=\nwindow_mode=2\n"
+                         "widescreen=1\nscaling_filter=1\n")
         args = [line[4:] for line in self.sh("moved", 'cat "$R.game"').splitlines() if line.startswith("arg ")]
-        self.assertIn("--fullscreen", args)
         self.assertIn("--widescreen", args)
 
     def test_verify_with_the_runs_discs(self):
@@ -520,9 +584,10 @@ class SaturnLauncher(LinuxLauncher):
     def test_pages(self):
         self.discs("pages")
         self.sh("pages", '"$D/$P" setup "$D/Diver (Disc 1).iso" --no-shortcut; "$D/$P" --screenshot "$T/shot"')
-        # (no Graphics tab: a Saturn game's Scaling is on Display, as in its own menu)
+        # (a Graphics tab for the Scaling filter, as in the game's own menu; no Audio, Interface or Accessibility tab)
         self.assertEqual(self.sh("pages", 'ls "$T" | grep "^shot-" | sort').split(),
-                         ["shot-build.png", "shot-controls.png", "shot-display.png", "shot-gameplay.png", "shot-home.png"])
+                         ["shot-build.png", "shot-controls.png", "shot-display.png", "shot-gameplay.png", "shot-graphics.png",
+                          "shot-home.png"])
 
 
 for name in [n for n in vars(LinuxLauncher) if n.startswith("test_")]:
@@ -531,8 +596,13 @@ for name in [n for n in vars(LinuxLauncher) if n.startswith("test_")]:
 
 
 class SaturnInDrive(SaturnLauncher):
-    """The same game with chosen_in_drive: the disc chosen is given first, in the first disc's place."""
-    shape = staticmethod(lambda: {**test_profile.saturn(), "chosen_in_drive": True})
+    """The same game with chosen_in_drive: the disc chosen is given first, in the first disc's place; and a text for the
+    status line while Disc 2 is the one chosen."""
+    @staticmethod
+    def shape():
+        profile = {**test_profile.saturn(), "chosen_in_drive": True}
+        profile["discs"][1]["chosen"] = "Play starts at Disc 2's title."
+        return profile
 
     def test_chosen_disc_first(self):
         self.discs("drive")
@@ -542,6 +612,7 @@ class SaturnInDrive(SaturnLauncher):
         self.sh("drive", '"$HOME/.local/bin/$P" play')
         args = [line[4:] for line in self.sh("drive", 'cat "$R.game"').splitlines() if line.startswith("arg ")]
         self.assertEqual(args[:4], ["--disc", two, "--other-disc", one])
+        self.window("drive", "wait 5\nuntil Example Diver is installed on this PC. Play starts at Disc 2's title.")
         # (the first disc not found: the one chosen is still the first given, and given once)
         self.sh("drive", f'mv "$D/Diver (Disc 1).iso" "$T/away.iso"; "$HOME/.local/bin/$P" play')
         args = [line[4:] for line in self.sh("drive", 'cat "$R.game"').splitlines() if line.startswith("arg ")]

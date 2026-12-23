@@ -94,6 +94,19 @@
           "-Patch",
           "{patch}"
         ]
+      },
+      {
+        "if": "added",
+        "then": [
+          "-AddedDisc",
+          "{added}"
+        ]
+      },
+      {
+        "if": "add_only",
+        "then": [
+          "-AddOnly"
+        ]
       }
     ],
     "linux": [
@@ -123,6 +136,19 @@
         "if": "built",
         "then": [
           "--built"
+        ]
+      },
+      {
+        "if": "added",
+        "then": [
+          "--added-disc",
+          "{added}"
+        ]
+      },
+      {
+        "if": "add_only",
+        "then": [
+          "--add-only"
         ]
       }
     ]

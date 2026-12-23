@@ -30,6 +30,9 @@ bool movie_exact_30();       // the currently streamed PSS declares 30.000 pictu
 //   exact_30_films     a film whose MPEG header says 30.000 pictures a second plays with 60 fields a second, not 59.94, so its
 //                      pictures keep up with its sound (movie_exact_30)
 void load_settings(const std::string &path);
+// The file made from a second disc of the player's (second_disc.hpp, docs/second-disc.md), laid over the open image before the game starts.
+// chosen: the game finds the second disc's files in place of its own. False, and a line in the log, when the file is not for this image.
+bool add_second_disc(const std::string &path, bool chosen);
 bool read(std::uint32_t sector, std::uint32_t count, void *out);
 bool ready(std::uint32_t sector, std::uint32_t count);
 std::optional<Entry> find(const std::string &path);  // layer 0's file system first, as cdvdman's sceCdSearchFile

@@ -29,6 +29,9 @@ struct Registered {
     fs::path root, exe;
 };
 Registered registered();
+// A Saturn launcher's Standard installation from before v2, which nothing registered: its launcher, alone in
+// Programs\<app> (no numbered folder, no Data beside it), or nothing.
+fs::path earlier_standard();
 
 // The file `from` put in the place of `to`, whole or not at all; a running program there is moved aside first and
 // removed when it can be.

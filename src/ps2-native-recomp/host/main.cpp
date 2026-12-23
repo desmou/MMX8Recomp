@@ -124,7 +124,7 @@ int usage() {
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n] [--frame-at n]...\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
                  "              [--save-state frame:file]... [--load-state file|newest] [--quick-dir dir] [--widescreen] [--ultrawide] [--screen-aspect w:h]\n"
-                 "              [--no-motion-blur] [--no-texture-pack] [--free-camera] [--no-free-camera] [--patches file]\n"
+                 "              [--no-motion-blur] [--no-texture-pack] [--voices language] [--free-camera] [--no-free-camera] [--patches file]\n"
                  "              [--record file] [--no-record] [--replay file [--replay-continue]] [--rtc seconds] [--game-dir dir]\n");
     return 2;
 }
@@ -529,6 +529,44 @@ void after_crash([[maybe_unused]] bool crashed, [[maybe_unused]] const char *rep
 
 // Work done after the window opened and before the game runs: with a window it runs while the window goes on answering (window.cpp,
 // while_window_answers), else here as it is.
+// voices.txt in the game folder, for a game whose voices can come from a second disc: "voices English | Japanese", the game's own language
+// and the other. `given` is --voices' language, "" without it. False when it is neither.
+static bool choose_voices(const std::string &path, const std::string &given) {
+    const auto plain = [](const std::string &text) {
+        std::string out;
+        for (unsigned char c : text)
+            if (std::isalnum(c)) out += static_cast<char>(std::tolower(c));
+        return out;
+    };
+    const auto trimmed = [](const std::string &text) {
+        const std::size_t a = text.find_first_not_of(" \t\r\n"), b = text.find_last_not_of(" \t\r\n");
+        return a == std::string::npos ? std::string() : text.substr(a, b - a + 1);
+    };
+    std::string names[2];
+    if (std::FILE *f = ps2::os::open(path, "r")) {
+        char row[200];
+        while (std::fgets(row, sizeof row, f)) {
+            const std::string line = trimmed(row);
+            if (line.empty() || line[0] == '#') continue;
+            const std::size_t bar = line.find('|');
+            if (line.rfind("voices ", 0) == 0 && bar != std::string::npos && bar > 7) names[0] = trimmed(line.substr(7, bar - 7)), names[1] = trimmed(line.substr(bar + 1));
+            else std::fprintf(stderr, "[disc] %s: not understood, left out: %s\n", path.c_str(), line.c_str());
+        }
+        std::fclose(f);
+    }
+    if (plain(names[0]).empty() || plain(names[1]).empty() || plain(names[0]) == plain(names[1])) {
+        if (!given.empty()) std::fprintf(stderr, "[disc] --voices %s is left out: this game has its voices in one language\n", given.c_str());
+        return true;
+    }
+    for (int i = 0; i < 2; ++i) {
+        ps2::g_options.voices_names[i] = names[i];
+        if (!given.empty() && plain(given) == plain(names[i])) ps2::g_options.voices = i;
+    }
+    if (given.empty() || ps2::g_options.voices >= 0) return true;
+    std::fprintf(stderr, "--voices is %s or %s, not %s\n", plain(names[0]).c_str(), plain(names[1]).c_str(), given.c_str());
+    return false;
+}
+
 static void while_window_open([[maybe_unused]] bool window, const std::function<void()> &work) {
 #ifdef PS2_WINDOW
     if (window) return while_window_answers(work);
@@ -854,7 +892,7 @@ int main(int argc, char **argv) {
 #endif
     std::vector<std::string> args{from_disc ? std::string() : std::string(argv[1])};
     [[maybe_unused]] bool window = false, fullscreen = false;
-    std::string load_path, given_game_dir;
+    std::string load_path, given_game_dir, voices_given;
     bool no_record = false;
     ps2::g_options.disc_program = from_disc;
     for (int i = 0; i < argc; ++i) {
@@ -882,6 +920,7 @@ int main(int argc, char **argv) {
         }
         else if (a == "--no-motion-blur") ps2::g_options.motion_blur = false;
         else if (a == "--no-texture-pack") ps2::g_options.texture_pack = false;
+        else if (a == "--voices" && i + 1 < argc) voices_given = argv[++i];
         else if (a == "--free-camera") ps2::g_options.free_camera = true;
         else if (a == "--no-free-camera") ps2::g_options.free_camera = false, ps2::g_options.free_camera_off = true;
         else if (a == "--language" && i + 1 < argc) {
@@ -983,6 +1022,7 @@ int main(int argc, char **argv) {
     ps2::g_options.game_dir = ps2::os::utf8(game_dir);
     if (!game_dir.empty()) ps2::load_aspect_words(ps2::os::utf8(game_dir / "widescreen-data.txt"));
     if (!game_dir.empty()) ps2::disc::load_settings(ps2::os::utf8(game_dir / "disc.txt"));
+    if (!game_dir.empty() && !choose_voices(ps2::os::utf8(game_dir / "voices.txt"), voices_given)) return 2;
     const std::filesystem::path data_dir = game_dir.empty() ? program_file.parent_path() : game_dir;
 
 #ifdef PS2_WINDOW
@@ -1016,6 +1056,14 @@ int main(int argc, char **argv) {
     if (window && !open_window(fullscreen)) return 1;
     if (window) ps2::crash::enter_thread(ps2::crash::Thread::Gpu);  // this thread shows the pictures from now on
 #endif
+    // The voices of a second disc (docs/second-disc.md), once keys.ini has said which language is wanted and before the game starts.
+    if (!ps2::g_options.voices_names[1].empty()) {
+        const std::filesystem::path file = game_dir / "voices.bin";
+        if (std::filesystem::is_regular_file(file, error)) ps2::g_options.voices_added = ps2::disc::add_second_disc(ps2::os::utf8(file), ps2::g_options.voices == 1);
+        const bool second = ps2::g_options.voices == 1 && ps2::g_options.voices_added;
+        std::fprintf(stderr, "[disc] voices: %s%s\n", ps2::g_options.voices_names[second ? 1 : 0].c_str(),
+                     ps2::g_options.voices == 1 && !second ? " (the second disc for the others was not added)" : "");
+    }
     // Vector programs the build does not know are compiled in the background while the game runs (docs/vu-live.md). On in a window,
     // off in headless runs unless PS2_VU_LIVE asks: PS2_VU_LIVE=1 (or a folder for the compiled libraries), PS2_VU_LIVE=0 switches it off.
     // The libraries go next to the game: the game folder that port.sh made (the one with the vu1 folder), else the program's own folder.

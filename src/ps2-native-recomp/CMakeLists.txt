@@ -123,6 +123,7 @@ else()
         runtime/src/hw.cpp
         runtime/src/cop.cpp
         runtime/src/disc.cpp
+        runtime/src/second_disc.cpp
         runtime/src/disc_folder.cpp
         runtime/src/disc_bundle.cpp
         runtime/src/inflate.cpp
@@ -438,6 +439,10 @@ if(NOT EMSCRIPTEN)
     # the decode cache's blocks (runtime/src/gs/gpu/gpu.cpp, for_cells) against the drawing program's address tables, no game needed: ninja ps2decodecachetest
     add_executable(ps2decodecachetest EXCLUDE_FROM_ALL tests/decode_cache.cpp)
     target_link_libraries(ps2decodecachetest PRIVATE ps2runtime)
+    # a second disc laid over the first (runtime/src/second_disc.cpp): what the game reads, and files to refuse. No game needed: ninja ps2seconddisctest
+    add_executable(ps2seconddisctest EXCLUDE_FROM_ALL tests/second_disc.cpp)
+    target_include_directories(ps2seconddisctest PRIVATE runtime/include runtime/src)
+    target_link_libraries(ps2seconddisctest PRIVATE ps2runtime)
     # texture packs (runtime/src/gs/gpu/texpack.cpp): the names, the hash and the picture files. No game needed: ninja ps2texpacktest
     add_executable(ps2texpacktest EXCLUDE_FROM_ALL tests/texpack.cpp)
     target_include_directories(ps2texpacktest PRIVATE runtime/include runtime/src)

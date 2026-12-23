@@ -166,6 +166,7 @@ bool no_limit();
 bool g_scale_locked = false;  // PS2_SCALE was set before the start: keys.ini does not count
 constexpr int kMaxScale = static_cast<int>(ps2::kMaxVideoScale);
 // The filter of upscaled 2D art (PS2_SHARP_2D: 0 soft, 1 sharp, 2 sharpest), the same way: this run's and keys.ini's for the next start.
+int g_voices_next = 0;  // the language of the voices at the next start (g_options.voices_names)
 int g_sharp_now = 1, g_sharp_next = 1;
 bool g_sharp_locked = false;
 // A short note drawn over the picture for a moment after the menu is closed ("Saved", "Loaded"): the menu asked for a quick save or load
@@ -971,6 +972,9 @@ void menu_paint(bool show_again = true) {
         v.free_camera = ps2::g_options.free_camera;
         v.texture_pack = ps2::g_options.texture_pack;
         v.texture_files = ps2::g_options.texture_pack_files;
+        v.voices_now = ps2::g_options.voices_names[ps2::g_options.voices_added && ps2::g_options.voices == 1 ? 1 : 0];
+        v.voices_next = ps2::g_options.voices_names[g_voices_next];
+        v.voices_missing = g_voices_next == 1 && !ps2::g_options.voices_added;
         v.vsync = ps2::g_options.vsync;
         v.counter = ps2::g_options.fps_counter;
         v.deadzone = g_keys.stick_deadzone;
@@ -1235,6 +1239,17 @@ void menu_command(quickmenu::Command c, int step) {
         rewrite_keys_file([on](const std::string &t) { return keymap::with_texture_pack(t, on); }, "texture pack");
         set_notice(!on ? "Texture pack: off" : ps2::g_options.texture_pack_files > 0 ? "Texture pack: on" : "Texture pack: on (nothing in the textures folder)");
         std::fprintf(stderr, "[menu] texture pack %s\n", on ? "on" : "off");
+        break;
+    }
+    case Command::voices: {
+        g_voices_next = 1 - g_voices_next;
+        const std::string name = ps2::g_options.voices_names[g_voices_next];
+        g_keys.voices = keymap::voices_word(name);
+        rewrite_keys_file([&name](const std::string &t) { return keymap::with_voices(t, name); }, "voices");
+        const bool missing = g_voices_next == 1 && !ps2::g_options.voices_added;
+        const bool now = g_voices_next == (ps2::g_options.voices_added && ps2::g_options.voices == 1 ? 1 : 0);
+        set_notice("Voices: " + name + (missing ? " (add its disc in the launcher)" : now ? "" : ", used when the game next starts"));
+        std::fprintf(stderr, "[menu] voices %s for the next start\n", name.c_str());
         break;
     }
     case Command::vsync: {
@@ -2172,6 +2187,17 @@ bool open_window(bool fullscreen) {
     // the texture pack: --no-texture-pack, else the 'texture_pack' line of keys.ini (the quick menu switches it while the game runs)
     if (ps2::g_options.texture_pack && g_keys.texture_pack == 0) ps2::g_options.texture_pack = false;
     if (!ps2::g_options.texture_pack) std::fprintf(stderr, "[video] texture pack off\n");
+    // the voices, in a game that has them in two languages (voices.txt): --voices, else the 'voices' line of keys.ini, else the game's own.
+    // main lays the second disc over the game's own after this.
+    if (!ps2::g_options.voices_names[1].empty()) {
+        for (int i = 0; i < 2 && ps2::g_options.voices < 0; ++i)
+            if (g_keys.voices == keymap::voices_word(ps2::g_options.voices_names[i])) ps2::g_options.voices = i;
+        if (ps2::g_options.voices < 0 && !g_keys.voices.empty())
+            std::fprintf(stderr, "[keys] %s: voices = %s is not %s or %s, ignored\n", g_keys_path.c_str(), g_keys.voices.c_str(),
+                         keymap::voices_word(ps2::g_options.voices_names[0]).c_str(), keymap::voices_word(ps2::g_options.voices_names[1]).c_str());
+        g_voices_next = ps2::g_options.voices == 1 ? 1 : 0;
+        g_menu.show_voices(true);
+    }
     // the 'vsync' and 'show_fps' lines (the quick menu switches both while the game runs)
     ps2::g_options.vsync = g_keys.vsync;
     ps2::g_options.fps_counter = g_keys.fps_counter;

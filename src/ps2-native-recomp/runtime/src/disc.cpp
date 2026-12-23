@@ -2,6 +2,7 @@
 #include "ps2/disc_bundle.hpp"
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
+#include "ps2/second_disc.hpp"
 #include "disc_folder.hpp"
 #include "load_stats.hpp"
 
@@ -209,6 +210,23 @@ bool open(const std::string &name, std::uint64_t size, Reader reader, Probe prob
 }
 
 bool is_open() { return static_cast<bool>(g_reader); }
+
+bool add_second_disc(const std::string &path, bool chosen) {
+    if (!is_open()) return false;
+    std::string why;
+    const auto second = SecondDisc::open(path, g_reader, g_size, chosen, why);
+    if (!second) {
+        std::fprintf(stderr, "[disc] %s is left out: %s\n", path.c_str(), why.c_str());
+        return false;
+    }
+    std::fprintf(stderr, "[disc] second disc %s: %zu parts, %s\n", path.c_str(), second->extents(), chosen ? "in use" : "not in use");
+    const Probe probe = g_probe;
+    const std::uint64_t image = g_size;
+    // opened again as one image, so that the files are looked up where they are now
+    return open(path, second->size(), [second](std::uint64_t offset, void *out, std::size_t bytes) { return second->read(offset, out, bytes); },
+                probe ? Probe([probe, image](std::uint64_t offset, std::size_t bytes) { return offset >= image || probe(offset, static_cast<std::size_t>(std::min<std::uint64_t>(bytes, image - offset))); })
+                      : Probe());
+}
 
 void load_settings(const std::string &path) {
     std::FILE *file = os::open(path, "r");

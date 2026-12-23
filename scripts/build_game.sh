@@ -41,6 +41,8 @@ mv -f "$game/entries.new" "$game/entries.txt"
 tr -d '\r' < "$here/mmx8-hud.txt" > "$game/hud.txt"
 # The button prompts setting draws the game's button icons as another controller's: buttons.txt names them (mmx8-buttons.txt).
 tr -d '\r' < "$here/mmx8-buttons.txt" > "$game/buttons.txt"
+# The voices setting: voices.txt names the languages (mmx8-voices.txt). The Japanese ones are the player's voices.bin (add_voices.py).
+tr -d '\r' < "$here/mmx8-voices.txt" > "$game/voices.txt"
 
 say 0.16 "Fetching the graphics and window libraries"
 bash scripts/setup.sh --native-only

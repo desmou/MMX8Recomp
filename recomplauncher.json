@@ -13,17 +13,25 @@
       "formats": [{"type": "file", "extensions": ["iso"]}],
       "check": {"ids": ["SLUS-20960"], "iso9660": "SLUS_209.60"},
       "dumps": [{"name": "USA", "size": 2447998976, "crc32": "d2191196"}]
+    },
+    {
+      "id": "voices",
+      "role": "other",
+      "label": "Rockman X8 (Japan) PlayStation 2 disc (SLPM-65730): .iso",
+      "help": "Only for the Japanese voices: an ISO image made from your own Japanese disc. Choose them with the Voices setting.",
+      "optional": true,
+      "formats": [{"type": "file", "extensions": ["iso"]}]
     }
   ],
   "start": {"program": ["Mega-Man-X8-Recomp-Windows-x64.exe", "mega-man-x8-recomp"], "args": ["--play"]},
   "prepare": {
     "program": ["Mega-Man-X8-Recomp-Windows-x64.exe", "mega-man-x8-recomp"],
-    "args": ["--prepare-content", "--game={input:game}"],
+    "args": ["--prepare-content", "--game={input:game}", "--added-disc={input:voices}"],
     "label": "Download build tools and build the game from your disc",
     "keeps_copy": true,
     "done": [
-      "{data}/Installations/a8e346ceadd75cf9/SLUS-20960/ready",
-      "{data}/Installations/a8e346ceadd75cf9/SLUS-20960/games/mmx8/disc.iso"
+      "{data}/Installations/620cf7460937e3bf/SLUS-20960/ready",
+      "{data}/Installations/620cf7460937e3bf/SLUS-20960/games/mmx8/disc.iso"
     ]
   },
   "saves": ["{data}/Memory Cards/mmx8.ps2", "{data}/keys.ini"],
@@ -201,6 +209,18 @@
         {"label": "Up to 1000 nits", "args": ["--hdr-peak=1000"]},
         {"label": "Up to 1500 nits", "args": ["--hdr-peak=1500"]},
         {"label": "Up to 2000 nits", "args": ["--hdr-peak=2000"]}
+      ]
+    },
+    {
+      "id": "voices",
+      "label": "Voices",
+      "group": "Audio",
+      "help": "The language the characters speak; the text stays English. Japanese needs your own Rockman X8 (Japan) disc, added at setup. Used when the game next starts.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "English", "args": ["--voices=english"]},
+        {"label": "Japanese", "args": ["--voices=japanese"]}
       ]
     },
     {

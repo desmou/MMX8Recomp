@@ -15,8 +15,8 @@ order, after its command row.
 | Tab | What it is for | A game's setting goes here when it changes | The launcher's own | Room for a game's own |
 | --- | --- | --- | --- | --- |
 | Gameplay | How the game behaves and plays | Difficulty, game speed, skipping scenes, the camera's behaviour, rewards, saves, a fix or enhancement that changes play | The saves note, Open saves folder, the during-play keys line | 2 |
-| Controls | How the player operates the game | Keys and buttons, stick dead zone, rumble, run-ahead, hold or toggle, inversion, camera speed, touch controls | The keyboard and controller cards, Stick dead zone, Edit keys… | 2 |
-| Display | How the picture reaches the screen | Window mode and size, scaling mode, frame rate, smooth motion, aspect ratio, VSync, HDR | Window mode, Frame rate, Aspect ratio, VSync, HDR, HDR paper white, HDR highlights; the `display_hint` note | 0 |
+| Controls | How the player operates the game | Keys and buttons, the controller the game is given, stick dead zone, rumble, run-ahead, hold or toggle, inversion, camera speed, touch controls | The keyboard and controller cards, Stick dead zone, Edit keys… | 2 |
+| Display | How the picture reaches the screen | Window mode and size, scaling mode, frame rate, smooth motion, aspect ratio, zoom, VSync, HDR, a CRT's output | Window mode, Frame rate, Aspect ratio, VSync, HDR, HDR paper white, HDR highlights; the `display_hint` note | 0 |
 | Graphics | How the picture is made | Internal resolution, scaling filter (and shaders), anti-aliasing, texture filtering, motion blur, effects, palettes | Internal resolution, Scaling filter, Text and menus; the `graphics_hint` note | 3 |
 | Audio | Sound | Volume, music, soundtrack, voices, output device, latency | (none) | 6 |
 | Interface | What is drawn over the picture, and the words | FPS counter, button prompts, language, the status display's place, crosshairs, notices | FPS counter, Button prompts | 4 |
@@ -47,6 +47,8 @@ the page's place (`windows/LauncherView.h`), so a capture driver can open each p
 - Sentence case: "Internal resolution", "Stick dead zone". Never all capitals, even when a font has only capitals: give
   the menu a font with lower case.
 - A key that steps through the choices is named for the step: "F2 next scaling filter".
+- Times is written ×: "2×", "Original (1×)". A game whose in-game menu draws its words in a dot font without × writes
+  x instead ("2x"), and then writes it so in all three places, so that they stay the same.
 
 ### The names to use
 
@@ -56,26 +58,34 @@ by the rules above and add it here.
 | Setting | Tab | Choices | Notes |
 | --- | --- | --- | --- |
 | Window mode | Display | Windowed / Fullscreen (/ Borderless) | Not "Full screen", "Start in full screen". |
-| Window size | Display | 1× / 2× / … | The window's size in the game's pixels. |
+| Window size | Display | 1× / 2× / … | The window's size in the game's pixels. "2x" where the menu's font has no × (above). |
 | Scaling mode | Display | Fit / Whole pixels / Fill / Stretch | How the picture fills the window. Not "Integer scaling", "Pixel perfect". |
 | Frame rate | Display | Original (60 fps) / 120 fps / … | Pictures made between the game's own. |
 | Smooth motion | Display | Off / On | Pictures made between the game's own, where that is a switch rather than a frame rate. |
 | Aspect ratio | Display | Original (4:3) / Widescreen (16:9) / Ultrawide (fills the window) | Also where widescreen is only on or off: Original (4:3) / Widescreen (16:9). Not "Widescreen: On". |
+| Zoom | Display | Off / On | Cuts away the black frame a game draws round its own picture, as far as the aspect ratio allows. Not "Crop", "Overscan". |
 | VSync | Display | Off / On, or this launcher's three | |
 | HDR, HDR paper white, HDR highlights | Display | | |
+| CRT output | Display | Off / TV / Arcade monitor | The game sent to a 15 kHz CRT in its own lines and rate. Used when the game next starts. |
+| CRT screen | Display | Auto / Main / Second / … | Which screen is the CRT. Used when the game next starts. |
 | Internal resolution | Graphics | Original (1×) / 2× / … (or Original / 720p / 1080p / …) | The size the game draws at, not the screen's resolution. Not "Render resolution", "Scale". |
 | Scaling filter | Graphics | The game's filters and shaders, in one list | How the drawn picture is enlarged: sharp, soft, CRT, xBRZ. Not "Picture look", "Shader", "Smooth scaling". |
 | Text and menus | Graphics | | How the game's 2D is drawn at a higher internal resolution. |
 | Anti-aliasing | Graphics | Off / 2× MSAA / … | Not "Antialiasing". |
 | Texture filtering | Graphics | Original / 2× anisotropic / … | Not "Anisotropic filtering". |
+| Texture pack | Graphics | Off / On | A folder of pictures drawn in place of the game's textures. On is the default: without a pack nothing changes. Not "HD textures", "Texture replacement". |
 | Motion blur | Graphics | | |
+| Mesh as transparency | Graphics | Off / On | A checkerboard the console drew for see-through things, drawn see-through. |
 | FPS counter | Interface | Off / On, or this launcher's three | Not "Show FPS", "Performance overlay". |
 | Button prompts | Interface | Automatic (as your controller) / The game's own / PlayStation / Xbox / Nintendo Switch (/ Keyboard) | |
 | Language | Interface | Each language in its own words | |
 | Stick dead zone | Controls | The game's own / N% | |
 | Rumble | Controls | Off / Low / Medium / High | One setting, not a switch plus a strength. |
 | Run-ahead | Controls | Off / 1 frame / 2 frames | It shortens the delay of the player's input. |
+| Controller | Controls | Automatic / each controller the game knows | Which of the console's controllers the game is given, such as its pad or its analog pad. Not "Pad type", "Input device". |
+| Touch controls | Controls | Automatic / On / Off | The buttons drawn on a touch screen. Automatic: shown until a controller or a key is used. |
 | Volume, Music volume | Audio | 0% … 100% in steps of 10 | 0% is mute. |
+| Voices | Audio | English / Japanese / … | The language the characters speak; the text stays as it is. Used when the game next starts. Where a language comes from another disc of the player's, the setting says so until that disc is added on Build & updates. Not "Undub", "Audio language", "Dub". |
 | Difficulty | Gameplay | Original / … | |
 | Game speed | Gameplay | … / Original / … | |
 | Free camera | Gameplay | | The camera counts as gameplay. |

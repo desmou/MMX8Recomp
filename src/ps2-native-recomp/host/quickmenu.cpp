@@ -107,14 +107,14 @@ constexpr const char *kFont[95] = {
     "..... ..... .#... #.#.# ...#. ..... ..... .....",  // ~
 };
 
-constexpr int kEntries = 23;
+constexpr int kEntries = 24;
 constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,       Command::load,     Command::look,        Command::scale,
                                          Command::fps,      Command::vsync,      Command::counter,  Command::hdr,         Command::hdr_paper,
-                                         Command::hdr_peak, Command::aspect,     Command::motion_blur, Command::sharp_2d, Command::texture_pack, Command::overscan,
+                                         Command::hdr_peak, Command::aspect,     Command::motion_blur, Command::sharp_2d, Command::texture_pack, Command::overscan, Command::voices,
                                          Command::fullscreen, Command::deadzone, Command::buttons,  Command::free_camera, Command::keys,
                                          Command::change_keys, Command::quit};
 // the program's key for the same thing, shown dim at the right end of the entry
-constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "", "", "", "", "", "", "", "", "", "F11", "", "", "", "", "", ""};
+constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "", "", "", "", "", "", "", "", "", "", "F11", "", "", "", "", "", ""};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
 constexpr int kKeysPageChars = 58;
 
@@ -164,6 +164,8 @@ std::string entry_text(int i, const Values &v, bool quit_armed) {
     case Command::texture_pack:
         if (!v.texture_pack) return "Texture pack:  < off >";
         return std::string("Texture pack:  < on >") + (v.texture_files > 0 ? "" : "  nothing in the textures folder");
+    case Command::voices:
+        return "Voices:  < " + v.voices_next + " >" + (v.voices_missing ? "  add its disc in the launcher" : v.voices_next != v.voices_now ? "  at the next start" : "");
     case Command::vsync: {
         static const char *const kNames[] = {"fast (no tearing, no wait)", "on (waits for the screen)", "off (tearing allowed)"};
         return std::string("VSync:  < ") + kNames[v.vsync >= 0 && v.vsync <= 2 ? v.vsync : 0] + " >";
@@ -210,7 +212,16 @@ std::string entry_text(int i, const Values &v, bool quit_armed) {
 
 }  // namespace
 
-int Menu::count() const { return page_ == Page::keys ? key_rows_ + 2 : kEntries; }
+int Menu::count() const { return page_ == Page::keys ? key_rows_ + 2 : entries(); }
+
+int Menu::entries() const { return voices_ ? kEntries : kEntries - 1; }
+
+int Menu::entry(int line) const {
+    if (voices_) return line;
+    for (int i = 0; i < kEntries; ++i)
+        if (kCommands[i] != Command::voices && line-- == 0) return i;
+    return 0;
+}
 
 void Menu::fit() {
     const int shown = std::min(key_rows_, kVisibleRows);
@@ -265,7 +276,7 @@ Command Menu::choose() {
         back();
         return Command::none;
     }
-    const Command c = kCommands[selected_];
+    const Command c = kCommands[entry(selected_)];
     if (c == Command::change_keys) {
         main_selected_ = selected_;
         page_ = Page::keys;
@@ -283,8 +294,8 @@ Command Menu::choose() {
 
 Command Menu::side() const {
     if (page_ == Page::keys) return Command::none;
-    const Command c = kCommands[selected_];
-    return c == Command::look || c == Command::scale || c == Command::fps || c == Command::aspect || c == Command::motion_blur || c == Command::free_camera || c == Command::texture_pack || c == Command::sharp_2d || c == Command::overscan ||
+    const Command c = kCommands[entry(selected_)];
+    return c == Command::look || c == Command::scale || c == Command::fps || c == Command::aspect || c == Command::motion_blur || c == Command::free_camera || c == Command::texture_pack || c == Command::voices || c == Command::sharp_2d || c == Command::overscan ||
                    c == Command::fullscreen || c == Command::vsync || c == Command::counter || c == Command::deadzone || c == Command::hdr ||
                    c == Command::hdr_paper || c == Command::hdr_peak || c == Command::buttons
                ? c
@@ -302,7 +313,7 @@ bool Menu::select_at(int x, int y) {
         selected_ = now;
         return true;
     }
-    if (entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_ || y < entry_y_ || y >= entry_y_ + kEntries * entry_h_) return false;
+    if (entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_ || y < entry_y_ || y >= entry_y_ + entries() * entry_h_) return false;
     const int now = (y - entry_y_) / entry_h_;
     if (now != selected_) quit_armed_ = false;
     selected_ = now;
@@ -382,15 +393,16 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
     static const std::string kTitleText = "Quick menu - the game waits", kHint = "Enter / Cross: OK     F1 / Esc / Circle: back";
     std::string lines[kEntries];
     std::size_t chars = std::max(kTitleText.size(), kHint.size());
-    for (int i = 0; i < kEntries; ++i) {
-        lines[i] = entry_text(i, values, quit_armed_);
+    const int shown = entries();
+    for (int i = 0; i < shown; ++i) {
+        lines[i] = entry_text(entry(i), values, quit_armed_);
         chars = std::max(chars, lines[i].size() + 5);  // room for the dim key at the right end
     }
     // everything in font pixels first; one font pixel is `s` window pixels, as big as fits in about 80 % of the window
     const int pad = 8, bar_h = 14, bar_pad = 5;
     const int units_w = 2 * pad + 2 * bar_pad + static_cast<int>(chars) * 6;
-    const int units_h = pad + 8 + 12 + kEntries * bar_h + 11 + 8 + pad;
-    const int s = std::clamp(std::min(window_height * 4 / 5 / units_h, window_width * 23 / 25 / units_w), 1, 6);
+    const int units_h = pad + 8 + 12 + shown * bar_h + 11 + 8 + pad;
+    const int s = std::clamp(std::min(window_height * 41 / 50 / units_h, window_width * 23 / 25 / units_w), 1, 6);
     out.width = units_w * s;
     out.height = units_h * s;
     out.x = std::max(0, (window_width - out.width) / 2);
@@ -411,11 +423,11 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
     entry_y_ = out.y + y;
     entry_w_ = out.width - 2 * pad * s;
     entry_h_ = bar_h * s;
-    for (int i = 0; i < kEntries; ++i) {
+    for (int i = 0; i < shown; ++i) {
         const bool lit = i == selected_;
         if (lit) c.fill(pad * s, y, out.width - 2 * pad * s, bar_h * s, kBar);
         c.text((pad + bar_pad) * s, y + 3 * s, s, lines[i], lit ? kBarText : kText);
-        const std::string key = kKeys[i];
+        const std::string key = kKeys[entry(i)];
         c.text(out.width - (pad + bar_pad) * s - static_cast<int>(key.size()) * 6 * s + s, y + 3 * s, s, key, lit ? kBarDim : kDim);
         y += bar_h * s;
     }

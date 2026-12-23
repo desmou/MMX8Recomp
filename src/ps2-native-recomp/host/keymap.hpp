@@ -41,6 +41,7 @@ struct Config {
     int motion_blur = -1;      // motion blur: 1 on, 0 off, -1 when the file has no 'motion_blur' line
     int free_camera = -1;      // the right stick's free camera (where the game's build hooks it): 1 on, 0 off, -1 when the file has no line
     int texture_pack = -1;     // the pictures of the "textures" folder in place of the game's textures: 1 on, 0 off, -1 when the file has no 'texture_pack' line
+    std::string voices;        // the language of the voices as voices_word writes it, "" when the file has no 'voices' line
     int stick_deadzone = 0;    // percent (0 to 50) of a controller stick's push that counts as no push, before the game's own dead zone
     int fps_counter = 0;       // on the screen: 0 nothing, 1 the frame rates, 2 the rates and a graph of frame times ('show_fps')
     int vsync = 0;             // 0 fast, 1 on, 2 off (ps2/video.hpp, set_vsync)
@@ -73,6 +74,9 @@ std::string with_motion_blur(const std::string &file_text, bool on);
 std::string with_free_camera(const std::string &file_text, bool on);
 // the same for the 'texture_pack' line (the quick menu's texture pack: on or off)
 std::string with_texture_pack(const std::string &file_text, bool on);
+// the same for the 'voices' line (the quick menu's voices), and a language's name as that line has it ("Japanese": japanese)
+std::string with_voices(const std::string &file_text, const std::string &name);
+std::string voices_word(const std::string &name);
 // the same for the 'stick_deadzone', 'show_fps' and 'vsync' lines
 std::string with_stick_deadzone(const std::string &file_text, int percent);
 std::string with_fps_counter(const std::string &file_text, int counter);

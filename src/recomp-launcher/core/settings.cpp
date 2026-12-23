@@ -159,7 +159,7 @@ bool holds(const Setting& s, const Texts& texts, const Assign& condition) {
     const bool other = !condition.literal.empty() && condition.literal[0] == '!';
     const auto wanted = unquote(other ? condition.literal.substr(1) : condition.literal);
     const auto v = file_value(s, texts, condition.file, condition.path);
-    if (!v) return other;
+    if (!v) return other || condition.literal.empty();  // (an empty literal: the files give no value there)
     return other ? *v != wanted : *v == wanted;
 }
 bool digits_only(std::string_view s) { return all_digits(s); }
@@ -335,23 +335,45 @@ std::string without_ini(std::string_view text, std::string_view key) {
 bool move_settings(std::span<const Setting> settings, Texts& texts) {
     bool changed = false;
     for (const auto& s : settings) {
-        if (s.store != Store::File || s.moved_from.empty()) continue;
-        auto& launcher = texts["launcher"];
-        const auto old = ini_value(launcher, s.moved_from);
-        bool there = false;
-        for (auto row : rows_of(launcher)) {
-            auto t = trim(row);
-            auto eq = t.find('=');
-            if (!t.empty() && t[0] != '#' && t[0] != ';' && t[0] != '[' && eq != std::string_view::npos &&
-                lower(trim(t.substr(0, eq))) == lower(s.moved_from))
-                there = true;
+        if (s.store != Store::File) continue;
+        if (!s.moved_from.empty()) {
+            auto& launcher = texts["launcher"];
+            const auto old = ini_value(launcher, s.moved_from);
+            bool there = false;
+            for (auto row : rows_of(launcher)) {
+                auto t = trim(row);
+                auto eq = t.find('=');
+                if (!t.empty() && t[0] != '#' && t[0] != ';' && t[0] != '[' && eq != std::string_view::npos &&
+                    lower(trim(t.substr(0, eq))) == lower(s.moved_from))
+                    there = true;
+            }
+            if (there) {
+                std::string value(trim(old));
+                for (auto pair = s.moved_values; !pair.empty();) {
+                    const auto bar = pair.find('|');
+                    const auto one = pair.substr(0, bar);
+                    const auto eq = one.find('=');
+                    if (eq != std::string_view::npos && one.substr(0, eq) == trim(old)) { value = std::string(one.substr(eq + 1)); break; }
+                    pair = bar == std::string_view::npos ? std::string_view{} : pair.substr(bar + 1);
+                }
+                const int c = choice_of(s, value);
+                if (c >= 0 && !file_get(s.file, text_of(texts, s.file), s.key))
+                    texts[std::string(s.file)] = file_set(s.file, texts[std::string(s.file)], s.key, literal_of(s, s.choices[c].value));
+                launcher = without_ini(launcher, s.moved_from);
+                changed = true;
+            }
         }
-        if (!there) continue;
-        const int c = choice_of(s, trim(old));
-        if (c >= 0 && !file_get(s.file, text_of(texts, s.file), s.key))
-            texts[std::string(s.file)] = file_set(s.file, texts[std::string(s.file)], s.key, literal_of(s, s.choices[c].value));
-        launcher = without_ini(launcher, s.moved_from);
-        changed = true;
+        // (an earlier version's keys of the game's own files: the first move whose conditions hold)
+        for (const auto& m : s.moves) {
+            if (!std::all_of(m.when.begin(), m.when.end(), [&](const Assign& a) { return holds(s, texts, a); })) continue;
+            if (choice_of(s, m.value) >= 0 && !s.key.empty())
+                texts[std::string(s.file)] = file_set(s.file, texts[std::string(s.file)], s.key, literal_of(s, m.value));
+            for (const auto& a : m.sets)
+                if (!a.literal.empty() || file_get(a.file, text_of(texts, a.file), a.path))
+                    texts[std::string(a.file)] = file_set(a.file, texts[std::string(a.file)], a.path, a.literal);
+            changed = true;
+            break;
+        }
     }
     return changed;
 }

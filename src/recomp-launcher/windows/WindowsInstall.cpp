@@ -201,6 +201,13 @@ Registered registered() {
     return found;
 }
 
+fs::path earlier_standard() {
+    const fs::path root = default_root(), exe = root / exe_name();
+    std::error_code ec;
+    if (!fs::is_regular_file(exe, ec) || has_numbered(root) || fs::is_directory(root / L"Data", ec)) return {};
+    return exe;
+}
+
 void put(const fs::path& from, const fs::path& to) {
     if (same(from, to)) return;
     fs::create_directories(to.parent_path());

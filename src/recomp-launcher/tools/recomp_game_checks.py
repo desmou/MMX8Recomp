@@ -184,10 +184,15 @@ class SharedRecompLauncher(unittest.TestCase):
         prepare = self.profile["prepare"]
         self.assertEqual(prepare["program"], programs)
         discs = [d["name"] for d in recomp_profile.discs(GAME)]
-        self.assertEqual([i["id"] for i in self.profile["inputs"]], discs)
+        # (a disc that adds to the build, added_disc: an optional input after the game's own)
+        added = [GAME["added_disc"]["name"]] if "added_disc" in GAME else []
+        self.assertEqual([i["id"] for i in self.profile["inputs"]], discs + added)
+        for entry in self.profile["inputs"][len(discs):]:
+            self.assertIs(entry["optional"], True)
         if self.console["kept_disc"]:  # (setup keeps a copy of the disc, and Play needs none)
             self.assertEqual(self.profile["start"], {"program": programs, "args": ["--play"]})
-            self.assertEqual(prepare["args"], ["--prepare-content"] + [f"--{name}={{input:{name}}}" for name in discs])
+            self.assertEqual(prepare["args"], ["--prepare-content"] + [f"--{name}={{input:{name}}}" for name in discs]
+                             + [f"--added-disc={{input:{name}}}" for name in added])
             self.assertIs(prepare["keeps_copy"], True)
         else:  # (the game reads its discs while it runs: each step is given them, the chosen one first, in the inputs' order)
             given = [f"--{'game' if n == 0 else 'other-disc'}={{input:{name}}}" for n, name in enumerate(discs)]
@@ -202,6 +207,17 @@ class SharedRecompLauncher(unittest.TestCase):
         for step in ("start", "prepare"):
             self.assertEqual(check_release.first_program(self.profile[step]["program"], "windows"), package.WINDOWS_EXE)
             self.assertEqual(check_release.first_program(self.profile[step]["program"], "linux"), package.LINUX_LAUNCHER)
+
+    def test_both_setup_scripts_take_the_added_disc(self):
+        if "added_disc" not in GAME:
+            self.skipTest("no added_disc")
+        name = GAME["added_disc"]["name"]
+        for script, options in (("prepare_windows.ps1", ("[string]$AddedDisc", "[switch]$AddOnly")),
+                                ("prepare_linux.sh", ("--added-disc)", "--add-only)"))):
+            text = (ROOT / "scripts" / script).read_text(encoding="utf-8")
+            for option in options:
+                self.assertIn(option, text, script)
+            self.assertIn(f"wrong-input {name} ", text, script)
 
     def test_done_names_what_both_launchers_find_ready(self):
         # One list serves both systems: the marker both write last and the files both look for.

@@ -289,6 +289,38 @@ int main() {
         CHECK(!core::move_settings(moved_table, old));
         core::Texts both{{"launcher", "smooth_motion=2\n"}, {"settings.ini", "[features]\nsmooth_motion=0\n"}};
         CHECK(core::move_settings(moved_table, both) && both["launcher"].empty() && both["settings.ini"] == "[features]\nsmooth_motion=0\n");
+        // an earlier launcher's values that are not the game's: its 1 (on) is the game's 0 (on)
+        static constexpr Choice on_choices[] = {{"On", "0"}, {"Off", "1"}};
+        static constexpr Setting inverted[] = {
+            {"movies", "Movies", 3, 2, Store::File, "features.movie_pictures", on_choices, 0, {}, core::Automatic::None, true,
+             true, "settings.ini", "", false, {}, "", "playstation_movies", "1=0|0=1"},
+        };
+        core::Texts on{{"launcher", "playstation_movies=1\n"}, {"settings.ini", ""}}, off{{"launcher", "playstation_movies=0\n"}, {"settings.ini", ""}};
+        CHECK(core::move_settings(inverted, on) && on["settings.ini"] == "[features]\nmovie_pictures=0\n");
+        CHECK(core::move_settings(inverted, off) && off["settings.ini"] == "[features]\nmovie_pictures=1\n");
+        // an earlier version's keys of the game's own file, taken once (moves): the first that holds, while the setting's
+        // own key has no value (an empty literal), and the key it came from emptied
+        static constexpr Choice mode_choices[] = {{"Fit", "0"}, {"Whole pixels", "1"}, {"Stretch", "2"}};
+        static constexpr core::Assign from_shape[] = {{"settings.ini", "features.display_shape", "2"}, {"settings.ini", "features.scaling_mode", ""}};
+        static constexpr core::Assign from_scaling[] = {{"settings.ini", "features.display_scaling", "1"}, {"settings.ini", "features.scaling_mode", ""}};
+        static constexpr core::Assign empty_shape[] = {{"settings.ini", "features.display_shape", ""}};
+        static constexpr core::Assign empty_scaling[] = {{"settings.ini", "features.display_scaling", ""}, {"settings.ini", "features.display_gone", ""}};
+        static constexpr core::Move mode_moves[] = {{from_shape, "2", empty_shape}, {from_scaling, "1", empty_scaling}};
+        static constexpr Setting moving[] = {
+            {"scaling_mode", "Scaling mode", 3, 0, Store::File, "features.scaling_mode", mode_choices, 0, {}, core::Automatic::None,
+             true, true, "settings.ini", "", false, {}, "", "", "", mode_moves},
+        };
+        core::Texts both_old{{"launcher", ""}, {"settings.ini", "[features]\ndisplay_scaling=1\ndisplay_shape=2\n"}};
+        CHECK(core::move_settings(moving, both_old) &&
+              both_old["settings.ini"] == "[features]\ndisplay_scaling=1\ndisplay_shape=\nscaling_mode=2\n");
+        CHECK(!core::move_settings(moving, both_old));
+        // (an empty literal is not added where the file has no such key)
+        core::Texts scaled{{"launcher", ""}, {"settings.ini", "[features]\ndisplay_scaling=1\n"}};
+        CHECK(core::move_settings(moving, scaled) && scaled["settings.ini"] == "[features]\ndisplay_scaling=\nscaling_mode=1\n");
+        core::Texts chosen{{"launcher", ""}, {"settings.ini", "[features]\ndisplay_shape=2\nscaling_mode=0\n"}};
+        CHECK(!core::move_settings(moving, chosen));
+        core::Texts none{{"launcher", ""}, {"settings.ini", ""}};
+        CHECK(!core::move_settings(moving, none) && none["settings.ini"].empty());
     }
 
     std::printf("%d checks, %d failed\n", checks, failures);

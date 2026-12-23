@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include <string_view>
 
 namespace launcher_view {
 // The sidebar's pages in order: Home, the settings tabs every recomp shares (a tab with nothing on it for a game is
@@ -24,7 +25,11 @@ void theme_changed();
 
 HWND button(Page page, const wchar_t* title, int id, int x, int y, int w, int h);
 HWND label(Page page, const wchar_t* title, int x, int y, int w, int h);
+// How wide a label's text (UTF-8) is, in the page's units.
+float text_width(std::string_view text);
 HWND field(Page page, const wchar_t* title, int id, int y);
+// The same at any place and width, its name above it (a tab whose settings go across).
+HWND field_at(Page page, const wchar_t* title, int id, int x, int y, int w);
 HWND checkbox(Page page, const wchar_t* title, int id, int x, int y, int w);
 void paint(HDC supplied = nullptr);
 bool draw_item(const DRAWITEMSTRUCT& item);

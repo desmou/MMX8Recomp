@@ -100,12 +100,16 @@ class Manifest(unittest.TestCase):
         cls.worker = WORKER.read_text(encoding="utf-8")
 
     def test_disc_matches_the_worker(self):
-        (game,) = self.profile["inputs"]
+        game, voices = self.profile["inputs"]
         self.assertEqual(game["id"], "game")
         self.assertEqual(game["check"], {"ids": [constant(self.worker, "Serial")], "iso9660": constant(self.worker, "BootName")})
         self.assertEqual(game["dumps"], [{"name": "USA", "size": int(constant(self.worker, "DiscSize")), "crc32": "d2191196"}])
         self.assertEqual(game["formats"], [{"type": "file", "extensions": ["iso"]}])
         self.assertEqual(constant(self.worker, "Serial"), package.SERIAL)
+        # The disc of the Japanese voices is an extra one, which setup checks itself.
+        self.assertEqual((voices["id"], voices["role"], voices["optional"]), ("voices", "other", True))
+        self.assertIn(constant(self.worker, "VoicesSerial"), voices["label"])
+        self.assertIn(constant(self.worker, "VoicesName"), voices["label"])
 
     def test_saves_and_settings(self):
         self.assertEqual(self.profile["saves"], ["{data}/Memory Cards/mmx8.ps2", "{data}/keys.ini"])
@@ -113,7 +117,7 @@ class Manifest(unittest.TestCase):
         # RecompLauncher offers every setting the launchers have.
         self.assertEqual([s["id"] for s in self.profile["settings"]],
                          ["window", "aspect", "scale", "fps", "vsync", "look", "sharp_2d", "texture_pack",
-                          "fps_counter", "hdr", "hdr_paper_white", "hdr_peak", "button_prompts", "stick_deadzone"])
+                          "fps_counter", "hdr", "hdr_paper_white", "hdr_peak", "voices", "button_prompts", "stick_deadzone"])
         self.assertEqual({s["id"] for s in self.profile["settings"]}, {s["name"] for s in recomp_profile.settings()})
         # The game has no ultrawide picture: 4:3 or 16:9.
         self.assertFalse(package.GAME["picture"]["ultrawide"])
@@ -142,6 +146,25 @@ class Manifest(unittest.TestCase):
         self.assertIn("std::atomic<bool> texture_pack{true};",
                       (ROOT / package.VENDORED / "runtime/include/ps2/system.hpp").read_text(encoding="utf-8"))
         self.assertIn("# texture_pack = on", (ROOT / "scripts/keys.ini").read_text(encoding="utf-8").splitlines())
+
+    def test_voices_in_all_three_places(self):
+        # The same name, choices and default in the launcher, RecompLauncher and the quick menu, which has the languages of voices.txt.
+        (own,) = package.GAME["settings"]
+        self.assertEqual((own["name"], own["label"], own["page"], own["default"]), ("voices", "Voices", "audio", "english"))
+        self.assertEqual([(c["label"], c["value"]) for c in own["choices"]], [("English", "english"), ("Japanese", "japanese")])
+        (setting,) = [s for s in self.profile["settings"] if s["id"] == "voices"]
+        self.assertEqual([(c["label"], c["args"]) for c in setting["choices"]],
+                         [("In-game setting", []), ("English", ["--voices=english"]), ("Japanese", ["--voices=japanese"])])
+        lines = [x for x in (ROOT / "scripts/mmx8-voices.txt").read_text(encoding="utf-8").splitlines() if x and x[0] != "#"]
+        self.assertEqual(lines, ["voices " + " | ".join(c["label"] for c in own["choices"])])
+        self.assertIn('"$here/mmx8-voices.txt" > "$game/voices.txt"', (ROOT / "scripts/build_game.sh").read_text(encoding="utf-8"))
+        host = ROOT / package.VENDORED / "host"
+        self.assertIn('return "Voices:  < " + v.voices_next', (host / "quickmenu.cpp").read_text(encoding="utf-8"))
+        self.assertIn('name == "voices"', (host / "keymap.cpp").read_text(encoding="utf-8"))
+        self.assertIn('game_dir / "voices.bin"', (host / "main.cpp").read_text(encoding="utf-8"))
+        self.assertIn("# voices = english", (ROOT / "scripts/keys.ini").read_text(encoding="utf-8").splitlines())
+        for name in ("scripts/add_voices.py", "scripts/mmx8-voices.txt"):
+            self.assertIn(name, package.SCRIPTS)
 
     def test_setting_words_are_the_games(self):
         keymap = (ROOT / package.VENDORED / "host/keymap.cpp").read_text(encoding="utf-8")

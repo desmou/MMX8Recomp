@@ -21,7 +21,8 @@ enum class Store {
 };
 
 // A value of one of the console's files (Store::File): the file's name, the value's path (core/toml.h) and a TOML
-// literal. In a choice's `match`, a literal starting with ! holds when the value is anything else.
+// literal. In a choice's `match`, a literal starting with ! holds when the value is anything else, and an empty one when
+// the files give no value there.
 struct Assign {
     std::string_view file, path, literal;
 };
@@ -55,6 +56,16 @@ struct Other {
 
 enum class Automatic { None, Scale, Rate };
 
+// A value a File setting takes once from what an earlier version of the game kept in other keys of its files
+// (move_settings): when every condition holds (as a choice's match does), the value is written at the setting's key and
+// `sets` after it (the earlier keys emptied, so that it is taken only once; an empty literal is not added to a file
+// that lacks its key).
+struct Move {
+    std::span<const Assign> when;
+    std::string_view value;
+    std::span<const Assign> sets = {};
+};
+
 struct Setting {
     std::string_view name;     // also RecompLauncher's setting and, with - for _, its Play option (--name=word)
     std::string_view label;
@@ -75,6 +86,8 @@ struct Setting {
     std::span<const Assign> absent = {};  // the values a file that lacks them has (the game's own defaults)
     std::string_view unchanged;  // RecompLauncher words that leave it as it is, '|' between them ("menu")
     std::string_view moved_from;  // (a File setting) the launcher.ini key an earlier launcher kept it under (move_settings)
+    std::string_view moved_values;  // what that launcher's values are as choices: "1=0|0=1" (none: the same values)
+    std::span<const Move> moves = {};  // (a File setting) taken once from an earlier version's keys, the first that holds
 };
 
 // The value each setting has: a choice's value, or an Other number as text.
@@ -130,7 +143,8 @@ std::string with_ini(std::string_view text, std::string_view key, std::string_vi
 std::string without_ini(std::string_view text, std::string_view key);
 // The File settings an earlier launcher kept in launcher.ini (moved_from) go to the game's file once: a value that is one
 // of the choices, when the file says none yet (a value the choices lack, such as "as in the game's menu", leaves the file
-// as it is); the launcher.ini line goes either way. Texts as read(): "launcher" and the files. Returns whether any changed.
+// as it is); the launcher.ini line goes either way. Then each File setting's moves: the first whose conditions hold is
+// written. Texts as read(): "launcher" and the files. Returns whether any changed.
 bool move_settings(std::span<const Setting>, Texts& texts);
 
 // What the game is given for the settings: each chosen choice's args, then one --features with the features joined.

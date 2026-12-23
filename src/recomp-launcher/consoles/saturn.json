@@ -26,7 +26,7 @@
     "during_play": "During play:  Esc menu  ·  F5 save state  ·  F9 load state  ·  F12 picture  ·  P pause\nF11 or Alt+Enter full screen",
     "controls": "A controller works as soon as it is plugged in. The keys and the controller's buttons are set in the game's own menu: press Esc while playing.",
     "controls_unlocked": "",
-    "graphics_note": "During play, Esc opens the game's menu with more settings.",
+    "graphics_note": "The game's menu (Esc during play) has these settings too.",
     "build": "The game is built on this PC from your disc, and reads your disc while you play. A launcher update builds it again; Build again makes it again all the same.",
     "build_button": "Build again"
   },
@@ -176,9 +176,35 @@
       "label": "Window mode",
       "page": "display",
       "slot": 0,
-      "store": "launcher",
-      "key": "fullscreen",
+      "store": "file",
+      "file": "settings.ini",
+      "key": "features.window_mode",
       "play_kept": false,
+      "moved_from": "fullscreen",
+      "moves": [
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_borderless",
+              "1"
+            ],
+            [
+              "settings.ini",
+              "features.window_mode",
+              "1"
+            ]
+          ],
+          "value": "2",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_borderless",
+              ""
+            ]
+          ]
+        }
+      ],
       "choices": [
         {
           "label": "Windowed",
@@ -188,8 +214,122 @@
         {
           "label": "Fullscreen",
           "value": "1",
-          "args": "--fullscreen",
           "play": "--fullscreen"
+        },
+        {
+          "label": "Borderless",
+          "value": "2",
+          "play": "--borderless"
+        }
+      ],
+      "default": "0"
+    },
+    {
+      "name": "window_size",
+      "label": "Window size",
+      "page": "display",
+      "slot": 1,
+      "store": "file",
+      "file": "settings.ini",
+      "key": "features.window_size",
+      "choices": [
+        {
+          "label": "2x",
+          "value": "1",
+          "play": "2x"
+        },
+        {
+          "label": "3x",
+          "value": "0",
+          "play": "3x"
+        },
+        {
+          "label": "4x",
+          "value": "2",
+          "play": "4x"
+        },
+        {
+          "label": "5x",
+          "value": "3",
+          "play": "5x"
+        },
+        {
+          "label": "6x",
+          "value": "4",
+          "play": "6x"
+        }
+      ],
+      "default": "0"
+    },
+    {
+      "name": "scaling_mode",
+      "label": "Scaling mode",
+      "page": "display",
+      "slot": 2,
+      "store": "file",
+      "file": "settings.ini",
+      "key": "features.scaling_mode",
+      "moves": [
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_shape",
+              "2"
+            ],
+            [
+              "settings.ini",
+              "features.scaling_mode",
+              ""
+            ]
+          ],
+          "value": "2",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_shape",
+              ""
+            ]
+          ]
+        },
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_scaling",
+              "1"
+            ],
+            [
+              "settings.ini",
+              "features.scaling_mode",
+              ""
+            ]
+          ],
+          "value": "1",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_scaling",
+              ""
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "label": "Fit",
+          "value": "0",
+          "play": "fit"
+        },
+        {
+          "label": "Whole pixels",
+          "value": "1",
+          "play": "whole"
+        },
+        {
+          "label": "Stretch",
+          "value": "2",
+          "play": "stretch"
         }
       ],
       "default": "0"
@@ -198,11 +338,40 @@
       "name": "aspect",
       "label": "Aspect ratio",
       "page": "display",
-      "slot": 1,
+      "slot": 4,
       "store": "file",
       "file": "settings.ini",
       "key": "features.widescreen",
       "moved_from": "widescreen",
+      "moves": [
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_shape",
+              "1"
+            ],
+            [
+              "settings.ini",
+              "features.widescreen",
+              "!1"
+            ],
+            [
+              "settings.ini",
+              "features.widescreen",
+              "!2"
+            ]
+          ],
+          "value": "2",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_shape",
+              ""
+            ]
+          ]
+        }
+      ],
       "choices": [
         {
           "label": "Original (4:3)",
@@ -214,6 +383,11 @@
           "value": "1",
           "args": "--widescreen",
           "play": "16:9"
+        },
+        {
+          "label": "Square pixels",
+          "value": "2",
+          "play": "square"
         }
       ],
       "default": "0"
@@ -222,7 +396,7 @@
       "name": "vsync",
       "label": "VSync",
       "page": "display",
-      "slot": 3,
+      "slot": 5,
       "store": "file",
       "file": "settings.ini",
       "key": "features.display_vsync",
@@ -241,15 +415,450 @@
       "default": "0"
     },
     {
-      "name": "scaling",
-      "label": "Scaling",
+      "name": "crt_output",
+      "label": "CRT output",
       "page": "display",
-      "slot": 4,
+      "slot": 7,
       "store": "file",
       "file": "settings.ini",
-      "key": "features.display_scaling",
-      "unchanged": [
-        "menu"
+      "key": "features.crt_output",
+      "choices": [
+        {
+          "label": "Off",
+          "value": "0",
+          "play": "off"
+        },
+        {
+          "label": "TV",
+          "value": "1",
+          "play": "tv"
+        },
+        {
+          "label": "Arcade monitor",
+          "value": "2",
+          "play": "arcade"
+        }
+      ],
+      "default": "0"
+    },
+    {
+      "name": "crt_screen",
+      "label": "CRT screen",
+      "page": "display",
+      "slot": 8,
+      "store": "file",
+      "file": "settings.ini",
+      "key": "features.crt_display",
+      "choices": [
+        {
+          "label": "Auto",
+          "value": "0",
+          "play": "auto"
+        },
+        {
+          "label": "Main",
+          "value": "1",
+          "play": "main"
+        },
+        {
+          "label": "Second",
+          "value": "2",
+          "play": "second"
+        },
+        {
+          "label": "Third",
+          "value": "3",
+          "play": "third"
+        },
+        {
+          "label": "Fourth",
+          "value": "4",
+          "play": "fourth"
+        }
+      ],
+      "default": "0"
+    },
+    {
+      "name": "rumble",
+      "label": "Rumble",
+      "page": "controls",
+      "slot": 1,
+      "store": "file",
+      "file": "settings.ini",
+      "key": "features.rumble",
+      "choices": [
+        {
+          "label": "Off",
+          "value": "1",
+          "play": "off"
+        },
+        {
+          "label": "Low",
+          "value": "2",
+          "play": "low"
+        },
+        {
+          "label": "Medium",
+          "value": "3",
+          "play": "medium"
+        },
+        {
+          "label": "High",
+          "value": "0",
+          "play": "high"
+        }
+      ],
+      "default": "0"
+    },
+    {
+      "name": "run_ahead",
+      "label": "Run-ahead",
+      "page": "controls",
+      "slot": 2,
+      "store": "file",
+      "file": "settings.ini",
+      "key": "features.run_ahead",
+      "choices": [
+        {
+          "label": "Off",
+          "value": "0",
+          "play": "off"
+        },
+        {
+          "label": "1 frame",
+          "value": "1",
+          "play": "1"
+        },
+        {
+          "label": "2 frames",
+          "value": "2",
+          "play": "2"
+        }
+      ],
+      "default": "0"
+    },
+    {
+      "name": "touch_controls",
+      "label": "Touch controls",
+      "page": "controls",
+      "slot": 3,
+      "store": "file",
+      "file": "settings.ini",
+      "key": "features.touch_controls",
+      "choices": [
+        {
+          "label": "Automatic",
+          "value": "0",
+          "play": "automatic"
+        },
+        {
+          "label": "On",
+          "value": "1",
+          "play": "on"
+        },
+        {
+          "label": "Off",
+          "value": "2",
+          "play": "off"
+        }
+      ],
+      "default": "0"
+    },
+    {
+      "name": "scaling_filter",
+      "label": "Scaling filter",
+      "page": "graphics",
+      "slot": 0,
+      "store": "file",
+      "file": "settings.ini",
+      "key": "features.scaling_filter",
+      "moves": [
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              "1"
+            ],
+            [
+              "settings.ini",
+              "features.scaling_filter",
+              ""
+            ]
+          ],
+          "value": "2",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              ""
+            ]
+          ]
+        },
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              "2"
+            ],
+            [
+              "settings.ini",
+              "features.scaling_filter",
+              ""
+            ]
+          ],
+          "value": "3",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              ""
+            ]
+          ]
+        },
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              "3"
+            ],
+            [
+              "settings.ini",
+              "features.scaling_filter",
+              ""
+            ]
+          ],
+          "value": "4",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              ""
+            ]
+          ]
+        },
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              "4"
+            ],
+            [
+              "settings.ini",
+              "features.scaling_filter",
+              ""
+            ]
+          ],
+          "value": "5",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              ""
+            ]
+          ]
+        },
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              "5"
+            ],
+            [
+              "settings.ini",
+              "features.scaling_filter",
+              ""
+            ]
+          ],
+          "value": "6",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              ""
+            ]
+          ]
+        },
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              "6"
+            ],
+            [
+              "settings.ini",
+              "features.scaling_filter",
+              ""
+            ]
+          ],
+          "value": "7",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              ""
+            ]
+          ]
+        },
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              "7"
+            ],
+            [
+              "settings.ini",
+              "features.scaling_filter",
+              ""
+            ]
+          ],
+          "value": "8",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              ""
+            ]
+          ]
+        },
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              "8"
+            ],
+            [
+              "settings.ini",
+              "features.scaling_filter",
+              ""
+            ]
+          ],
+          "value": "9",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              ""
+            ]
+          ]
+        },
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              "9"
+            ],
+            [
+              "settings.ini",
+              "features.scaling_filter",
+              ""
+            ]
+          ],
+          "value": "10",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              ""
+            ]
+          ]
+        },
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              "10"
+            ],
+            [
+              "settings.ini",
+              "features.scaling_filter",
+              ""
+            ]
+          ],
+          "value": "11",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              ""
+            ]
+          ]
+        },
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              "11"
+            ],
+            [
+              "settings.ini",
+              "features.scaling_filter",
+              ""
+            ]
+          ],
+          "value": "12",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              ""
+            ]
+          ]
+        },
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              "12"
+            ],
+            [
+              "settings.ini",
+              "features.scaling_filter",
+              ""
+            ]
+          ],
+          "value": "13",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_shader",
+              ""
+            ]
+          ]
+        },
+        {
+          "when": [
+            [
+              "settings.ini",
+              "features.display_scaling",
+              "2"
+            ],
+            [
+              "settings.ini",
+              "features.scaling_filter",
+              ""
+            ]
+          ],
+          "value": "1",
+          "sets": [
+            [
+              "settings.ini",
+              "features.display_scaling",
+              ""
+            ]
+          ]
+        }
       ],
       "choices": [
         {
@@ -258,14 +867,69 @@
           "play": "sharp"
         },
         {
-          "label": "Whole pixels",
+          "label": "Smooth",
           "value": "1",
-          "play": "whole"
+          "play": "smooth"
         },
         {
-          "label": "Smooth",
+          "label": "CRT Geom",
           "value": "2",
-          "play": "smooth"
+          "play": "crt-geom"
+        },
+        {
+          "label": "CRT Lottes",
+          "value": "3",
+          "play": "crt-lottes"
+        },
+        {
+          "label": "CRT Royale",
+          "value": "4",
+          "play": "crt-royale"
+        },
+        {
+          "label": "CRT Guest",
+          "value": "5",
+          "play": "crt-guest"
+        },
+        {
+          "label": "CRT Light",
+          "value": "6",
+          "play": "crt-light"
+        },
+        {
+          "label": "Scanlines: light",
+          "value": "7",
+          "play": "scanlines-light"
+        },
+        {
+          "label": "Scanlines: strong",
+          "value": "8",
+          "play": "scanlines-strong"
+        },
+        {
+          "label": "Scanlines: OSSC",
+          "value": "9",
+          "play": "scanlines-ossc"
+        },
+        {
+          "label": "Scanlines: dark",
+          "value": "10",
+          "play": "scanlines-dark"
+        },
+        {
+          "label": "xBRZ",
+          "value": "11",
+          "play": "xbrz"
+        },
+        {
+          "label": "ScaleFX",
+          "value": "12",
+          "play": "scalefx"
+        },
+        {
+          "label": "Your own",
+          "value": "13",
+          "play": "your-own"
         }
       ],
       "default": "0"

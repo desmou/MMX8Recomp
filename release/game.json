@@ -14,7 +14,7 @@
   "game_dir": "games/mmx8",
   "build_dir": "build/native-mmx8",
   "memory_card": "mmx8.ps2",
-  "scripts": ["scripts/prepare_windows.ps1", "scripts/build_game.sh", "scripts/mmx8-entries.txt", "scripts/mmx8-widescreen.txt", "scripts/mmx8-hud.txt", "scripts/mmx8-buttons.txt", "scripts/keys.ini"],
+  "scripts": ["scripts/prepare_windows.ps1", "scripts/build_game.sh", "scripts/mmx8-entries.txt", "scripts/mmx8-widescreen.txt", "scripts/mmx8-hud.txt", "scripts/mmx8-buttons.txt", "scripts/mmx8-voices.txt", "scripts/add_voices.py", "scripts/keys.ini"],
   "linux_scripts": ["scripts/prepare_linux.sh", "scripts/check_disc.py"],
   "picture": {
     "lines": 448,
@@ -35,6 +35,27 @@
       "choices": [["off", "Off"], ["on", "On"]]
     }
   ],
+  "settings": [
+    {
+      "name": "voices",
+      "label": "Voices",
+      "page": "audio",
+      "slot": 0,
+      "store": "keys",
+      "key": "voices",
+      "choices": [{"label": "English", "value": "english"}, {"label": "Japanese", "value": "japanese"}],
+      "default": "english"
+    }
+  ],
+  "added_disc": {
+    "name": "voices",
+    "label": "Japanese voices",
+    "disc": "Rockman X8 (Japan)",
+    "serial": "SLPM-65730",
+    "file": "{region}/{game_dir}/voices.bin",
+    "missing": "Japanese needs your own Rockman X8 (Japan) disc (SLPM-65730). Add it on Build & updates; until then the game speaks English.",
+    "note": "The language of the dialogue, the shouts in battle and the films. The text stays English. A change is used when the game next starts."
+  },
   "art": {
     "title": ["MEGA MAN", "X8"],
     "recomp": "large",

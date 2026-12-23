@@ -21,6 +21,7 @@ enum class Command {
     motion_blur,   // motion blur on or off (switched while the game runs)
     free_camera,   // the right stick's free camera on or off
     texture_pack,  // the pictures of the textures folder on or off (switched while the game runs)
+    voices,        // the language of the voices, for the next start (only in a game that has two: show_voices)
     vsync,         // how pictures wait for the screen: fast, on, off
     counter,       // the frame counter on the screen: off, on, with a graph
     deadzone,      // the controller sticks' dead zone
@@ -44,6 +45,8 @@ struct Values {
     bool free_camera = true;  // the right stick turns the game's camera (where its build hooks it)
     bool texture_pack = true;  // the pictures of the textures folder in place of the game's textures
     int texture_files = 0;     // how many of them were found when the game started
+    std::string voices_now, voices_next;  // the language of the voices in this run, and at the next start
+    bool voices_missing = false;          // the second disc that language comes from was not added
     int vsync = 0;            // 0 fast, 1 on, 2 off
     int counter = 0;          // 0 off, 1 the rates, 2 the rates and a graph
     int deadzone = 0;         // percent
@@ -77,6 +80,7 @@ public:
     bool is_open() const { return open_; }
     void open();
     void close() { open_ = false; }
+    void show_voices(bool on) { voices_ = on; }  // the Voices line, for a game whose voices come in two languages
     void move(int delta);                      // up (-1) and down (+1), round at the ends
     Command choose();                          // Enter, Cross, a click: what the highlighted entry does (Quit asks once: the first time it only arms itself)
     Command side() const;                      // left and right: the entries that go through values (look, resolution), else none
@@ -105,6 +109,9 @@ private:
     bool defaults_armed_ = false;  // "Put back the default keys" was chosen once
     void fit();                // scrolls the keys page so that the highlighted line is shown
     int count() const;         // lines that can be highlighted on the current page
+    int entries() const;       // lines of the main page
+    int entry(int line) const;  // the main page's line, as its place in the list of all of them
+    bool voices_ = false;
     void draw_keys(int window_width, int window_height, const Values &values, Picture &out);
     int rows_y_ = 0, footer_y_ = 0;
     // where the last drawing put the entries, for the mouse

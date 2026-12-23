@@ -115,12 +115,22 @@ int main() {
     RegDeleteTreeW(HKEY_CURRENT_USER, a.registry_key.c_str());
     put(root / exe, "saturn standard");
     CHECK(install::registered().build == 0);
+    CHECK(install::earlier_standard() == root / exe);  // (what a launcher opened by hand asks about)
     CHECK(install::existing(root) == root / L"7" / exe);
+    CHECK(install::earlier_standard().empty());  // (numbered now: registered)
     CHECK(text(root / exe) == self && install::registered().build == 7);
     fs::remove_all(root);
     RegDeleteTreeW(HKEY_CURRENT_USER, a.registry_key.c_str());
     put(root / exe, "saturn standard");
     CHECK(install::adopt(root / exe) == root / L"7" / exe && text(root / exe) == self);
+    // (a Portable launcher in that place, its Data beside it, is not one)
+    fs::remove_all(root);
+    RegDeleteTreeW(HKEY_CURRENT_USER, a.registry_key.c_str());
+    put(root / exe, "saturn portable");
+    put(root / L"Data/settings.ini", "");
+    CHECK(install::earlier_standard().empty());
+    fs::remove_all(root);
+    CHECK(install::earlier_standard().empty());
 
     // A registration whose launcher is gone does not stop an installation; a folder of nothing is refused, and made by none.
     set_registered(a.test / L"Removed copy", 20);

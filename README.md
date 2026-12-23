@@ -53,7 +53,7 @@ Press **Play**. The installed game can run offline. Save to the memory card from
 
 ### If something goes wrong
 
-- If the disc is rejected, the launcher says what it found. It accepts the USA disc `SLUS-20960` with its original game program, in `.iso` form.
+- If the disc is rejected, the launcher says what it found. It accepts the USA disc `SLUS-20960` with its original game program, in `.iso` form, and for the Japanese voices the Japanese disc `SLPM-65730`.
 - If the build stops, open **Build & updates → Open Log**; the reason is at the end. Choose the image again to retry. Tools already downloaded are kept.
 - If a download fails, check the connection and any security software that blocks downloads from GitHub, python.org or frippery.org, then retry.
 - If setup says a folder’s path is too long, move the game folder nearer the drive root, such as `C:\Games`, and set it up again.
@@ -78,7 +78,7 @@ The compiler must be clang 17 or newer; Ubuntu 22.04 and Debian 12 need clang-18
 ./mega-man-x8-recomp play
 ```
 
-Setup checks the disc as on Windows, lists any missing package with the command that installs it and builds the game (the only download is the pinned wgpu-native graphics library, about 20 MB). `./mega-man-x8-recomp help` lists the other commands: `rebuild`, `verify`, `check`, `keys`, `folders` and `shortcut`.
+Setup checks the disc as on Windows, lists any missing package with the command that installs it and builds the game (the only download is the pinned wgpu-native graphics library, about 20 MB). `./mega-man-x8-recomp help` lists the other commands: `add-disc`, `rebuild`, `verify`, `check`, `keys`, `folders` and `shortcut`.
 
 Settings are changed in the launcher's pages, in the quick menu (**F1**) or in `keys.ini`; the first start picks the resolution that fills the screen. `--fullscreen` opens the game fullscreen, and the Windows launcher's setting arguments, such as `--scale=4`, `--fps=120` or `--aspect=16:9`, are kept in `keys.ini`. To update, unpack the new archive and open its launcher: it asks before it replaces the installed one, rebuilds the game from the disc image the earlier installation kept if the new version changes the game itself, and keeps your saves. HDR is not available on Linux.
 
@@ -107,7 +107,7 @@ With the game and launcher closed, back up `Memory Cards\mmx8.ps2`, `keys.ini` a
 
 ## Display and graphics
 
-Choose the settings in the launcher's **Display**, **Graphics** and **Interface** pages, or press **F1** during play to open the quick menu over the paused game. Both write the same lines of `keys.ini`.
+Choose the settings in the launcher's **Display**, **Graphics**, **Audio** and **Interface** pages, or press **F1** during play to open the quick menu over the paused game. Both write the same lines of `keys.ini`.
 
 **Display**: how the picture reaches your screen.
 
@@ -123,6 +123,10 @@ Choose the settings in the launcher's **Display**, **Graphics** and **Interface*
 - **Scaling filter** chooses how the picture is enlarged to the window: sharp, crisp or soft, each with or without smoothed edges. **F2** switches to the next filter during play, going round all six.
 - **Text and menus** sets how sharply the 2D parts are drawn above 1×.
 - **Texture pack** draws a texture pack made for PCSX2 in place of the game's textures. See [Texture packs](#texture-packs) below. **F1** switches it during play.
+
+**Audio**: what you hear.
+
+- **Voices** chooses the language the characters speak, English or Japanese. Japanese needs your own Japanese disc. See [Japanese voices](#japanese-voices) below. A change in the launcher or with **F1** is used when the game next starts.
 
 **Interface**: what is drawn over the picture.
 
@@ -156,6 +160,20 @@ The game can draw the pictures of a texture pack made for PCSX2, for the USA ver
 - A picture loads when its texture is first drawn, so the game's own texture can show for a moment.
 - A pack asks more of the graphics card, most of all at a high internal resolution. If the picture cannot keep up, lower **Internal resolution**.
 - Testing covered part of one pack in the jungle stage, on one PC with an Nvidia card.
+
+### Japanese voices
+
+With your own copy of the Japanese edition, the characters can speak Japanese: in the dialogue, in battle and in the films. The text and the pictures stay those of the USA disc. No voices come with this project.
+
+1. Make an `.iso` image of your **Rockman X8 (Japan)** disc, `SLPM-65730`.
+2. Set the game up from the USA disc as usual, then choose **Build & updates → Add disc…** and select the Japanese image. The launcher checks it and takes the voices, usually in less than a minute, without building the game again. They take about 230 MB; the Japanese image is not needed after that.
+3. Set **Audio → Voices** to **Japanese** and start the game.
+
+In RecompLauncher, choose the Japanese image under the game's add-ons when you set it up. On Linux, `./mega-man-x8-recomp add-disc <image>` does the same as **Add disc…**.
+
+- A quick save goes on with the voices it was made with, whichever language is chosen. Memory card saves have no language.
+- The demo film shown when the title screen is left alone is cut differently on the Japanese disc and keeps its English sound.
+- Testing covered the opening film, the start of the game and the first stage with its boss. Later stages and the endings have not been played with the Japanese voices.
 
 ### HDR
 

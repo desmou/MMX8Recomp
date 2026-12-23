@@ -143,6 +143,7 @@ void draw(Gdiplus::Graphics& g, const std::array<game::Item, N>& items) {
             GraphicsPath path;
             path.AddEllipse(v[0], v[1], v[2], v[3]);
             PathGradientBrush glow(&path);
+            glow.SetCenterPoint(PointF(v[4], v[5]));
             glow.SetCenterColor(Color(it.color));
             Color edge(it.color2);
             INT count = 1;
@@ -152,7 +153,15 @@ void draw(Gdiplus::Graphics& g, const std::array<game::Item, N>& items) {
         }
         case 6: {
             Pen pen(Color(it.color), v[6]);
-            g.DrawArc(&pen, v[0], v[1], v[2], v[3], v[4], v[5]);
+            if (v[7] != 0) {  // (turned about the box's centre)
+                const auto turned = g.Save();
+                g.TranslateTransform(v[0] + v[2] / 2, v[1] + v[3] / 2);
+                g.RotateTransform(v[7]);
+                g.DrawArc(&pen, -v[2] / 2, -v[3] / 2, v[2], v[3], v[4], v[5]);
+                g.Restore(turned);
+            } else {
+                g.DrawArc(&pen, v[0], v[1], v[2], v[3], v[4], v[5]);
+            }
             break;
         }
         case 7:
@@ -610,14 +619,36 @@ HWND button(Page which, const wchar_t* title, int id, int x, int y, int w, int h
 HWND label(Page which, const wchar_t* title, int x, int y, int w, int h) {
     return add(which, L"STATIC", title, 0, SS_LEFT | SS_NOPREFIX, x, y, w, h);
 }
-HWND field(Page which, const wchar_t* title, int id, int y) {
-    label(which, title, 376, y + 5, 222, 24);
+float text_width(std::string_view text) {
+    if (!body_font || !main_window) return 0;
+    const int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring wide(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), n);
+    HDC dc = GetDC(main_window);
+    HGDIOBJ old = SelectObject(dc, body_font);
+    SIZE size{};
+    GetTextExtentPoint32W(dc, wide.c_str(), n, &size);
+    SelectObject(dc, old);
+    ReleaseDC(main_window, dc);
+    return static_cast<float>(size.cx / scale);
+}
+namespace {
+HWND list_box(Page which, int id, int x, int y, int w) {
     auto box = add(which, L"COMBOBOX", L"", id,
-                   CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_TABSTOP | WS_VSCROLL, 615, y, 323,
+                   CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_TABSTOP | WS_VSCROLL, x, y, w,
                    250, true);
     SetWindowTheme(box, high_contrast ? nullptr : L"DarkMode_CFD", nullptr);
     SetWindowSubclass(box, field_proc, 2, 0);
     return box;
+}
+}
+HWND field(Page which, const wchar_t* title, int id, int y) {
+    label(which, title, 376, y + 5, 222, 24);
+    return list_box(which, id, 615, y, 323);
+}
+HWND field_at(Page which, const wchar_t* title, int id, int x, int y, int w) {
+    label(which, title, x, y, w, 22);
+    return list_box(which, id, x, y + 23, w);
 }
 HWND checkbox(Page which, const wchar_t* title, int id, int x, int y, int w) {
     auto child = add(which, L"BUTTON", title, id, BS_AUTOCHECKBOX | WS_TABSTOP, x, y, w, 28);

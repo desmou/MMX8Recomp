@@ -44,6 +44,10 @@ PATTERNS = {
     "disc_cue": r"[A-Za-z0-9][A-Za-z0-9 &.,()'-]*\.cue",
     "disc_bin": r"[A-Za-z0-9][A-Za-z0-9 &.,()'-]*\.bin",
 }
+# The images core/disc.cpp can tell apart, so the only kinds a game's other discs may be found or added as
+# (other_disc_formats).
+OTHER_DISC_FORMATS = ("cue", "bin", "img", "mds", "mdf", "iso")
+
 # The disc images setup reads (disc_formats), and the launcher's words for them: the choose button, Home's line, the file
 # chooser's patterns, the status line's and the Setup Guide's.
 DISC_WORDS = {
@@ -73,14 +77,18 @@ PAGES = {"Gameplay": 2, "Controls": 2, "Display": 0, "Graphics": 3, "Audio": 6, 
 CONSOLE_NAMES = ("ps2", "ps1", "saturn")
 # The pages settings can be on, numbered as core::Page and launcher_view::Page number them.
 PAGE_NUMBERS = {"gameplay": 1, "controls": 2, "display": 3, "graphics": 4, "audio": 5, "interface": 6, "accessibility": 7}
-# How many settings rows each tab has room for (42 apart from y 125, above its note); Controls' start below its cards.
-PAGE_ROWS = {"gameplay": 2, "controls": 3, "display": 8, "graphics": 8, "audio": 8, "interface": 8, "accessibility": 8}
+# How many settings each tab has room for (42 apart from y 125, above its note; 36 apart for eight, 34 for nine, which
+# leaves Display's note three lines); Controls' start below its cards or table, and go four across where one under
+# another would leave its note no room.
+PAGE_ROWS = {"gameplay": 2, "controls": 4, "display": 9, "graphics": 8, "audio": 8, "interface": 8, "accessibility": 8}
 # The kinds of shape the Home picture and the emblem are lists of (art.picture, art.emblem.items): each item's keys, and
 # its number in the launchers' Item.kind.
 ITEMS = {"gradient": ({"box", "from", "to", "angle"}, {"fill"}, 0), "dots": ({"x", "y", "size", "color"}, set(), 1),
          "line": ({"points", "width", "color"}, set(), 2), "polygon": ({"points", "color"}, set(), 3),
-         "ellipse": ({"box", "color"}, set(), 4), "glow": ({"box", "center", "edge"}, set(), 5),
-         "arc": ({"box", "start", "sweep", "width", "color"}, set(), 6), "emblem": ({"at"}, set(), 7),
+         # (a glow's colours spread from its focus, the box's centre unless it names one; an arc's ellipse may be turned by
+         # turn degrees, clockwise, about its box's centre)
+         "ellipse": ({"box", "color"}, set(), 4), "glow": ({"box", "center", "edge"}, {"focus"}, 5),
+         "arc": ({"box", "start", "sweep", "width", "color"}, {"turn"}, 6), "emblem": ({"at"}, set(), 7),
          "clip": ({"box", "items"}, set(), 8),
          # (a gradient as "gradient" draws it, filling the ellipse in its fill box: a lens, a ring of metal)
          "round": ({"box", "from", "to", "angle"}, {"fill"}, 10)}
@@ -159,7 +167,9 @@ def _items(items, where, nested):
             if key in item and (not isinstance(item[key], list) or len(item[key]) != 3 or not all(map(_number, item[key]))
                                 or item[key][2] <= 0):
                 raise ValueError(f"{PROFILE}: {at}.{key} is [from, below, step]")
-        for key in ("angle", "start", "sweep", "width", "size"):
+        if "focus" in item and (not isinstance(item["focus"], list) or len(item["focus"]) != 2 or not all(map(_number, item["focus"]))):
+            raise ValueError(f"{PROFILE}: {at}.focus is [x, y]")
+        for key in ("angle", "start", "sweep", "width", "size", "turn"):
             if key in item and not _number(item[key]):
                 raise ValueError(f"{PROFILE}: {at}.{key} is a number")
         if kind == "emblem" and (not isinstance(item["at"], list) or len(item["at"]) != 4 or not all(map(_number, item["at"]))):
@@ -177,7 +187,8 @@ def _assigns(value, where, files):
 def _setting(st, where, plan):
     """One of the game's own settings, written as the console's are."""
     keys = {"name", "label", "page", "slot", "store", "choices", "default"}
-    may = {"key", "other", "automatic", "linux", "play_kept", "file", "number", "quoted", "absent", "unchanged", "moved_from"}
+    may = {"key", "other", "automatic", "linux", "play_kept", "file", "number", "quoted", "absent", "unchanged", "moved_from",
+           "moved_values", "moves"}
     if not isinstance(st, dict) or not keys <= set(st) <= keys | may:
         raise ValueError(f"{PROFILE}: {where} needs {sorted(keys)} and may have {sorted(may)}")
     _text(st["name"], f"{where}.name", r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
@@ -202,6 +213,11 @@ def _setting(st, where, plan):
             _assigns(st["other"].get("sets", []), f"{where}.other.sets", files)
     if "moved_from" in st:
         _text(st["moved_from"], f"{where}.moved_from", r"[a-z][a-z0-9_]*")
+    moved = st.get("moved_values", {})
+    if moved and ("moved_from" not in st or not isinstance(moved, dict)
+                  or any(not re.fullmatch(r"-?[a-z0-9.]+", str(k)) or not re.fullmatch(r"-?[a-z0-9.]+", str(v))
+                         for k, v in moved.items())):
+        raise ValueError(f"{PROFILE}: {where}.moved_values gives, beside moved_from, each earlier value's choice value")
     if "unchanged" in st and (not isinstance(st["unchanged"], list) or
                               any(not isinstance(w, str) or not re.fullmatch(r"[a-z0-9:.=-]+", w) for w in st["unchanged"])):
         raise ValueError(f"{PROFILE}: {where}.unchanged lists RecompLauncher words that leave the setting as it is")
@@ -219,6 +235,16 @@ def _setting(st, where, plan):
             raise ValueError(f"{PROFILE}: {where}.choices[{n}] says what it writes (sets): the setting has no key")
     if not any(ch["value"] == st["default"] for ch in st["choices"]):
         raise ValueError(f"{PROFILE}: {where}.default is not one of its choices")
+    if "moves" in st:
+        moves, values = st["moves"], {ch["value"] for ch in st["choices"]}
+        if (st["store"] != "file" or not isinstance(moves, list) or not moves
+                or any(not isinstance(m, dict) or not {"when", "value"} <= set(m) or set(m) - {"when", "value", "sets"}
+                       or m["value"] not in values or not m["when"] for m in moves)):
+            raise ValueError(f"{PROFILE}: {where}.moves lists, for a file setting, each earlier version's keys that give it a "
+                             "value: when (conditions), value (one of its choices) and sets (the earlier keys emptied)")
+        for n, m in enumerate(moves):
+            _assigns(m["when"], f"{where}.moves[{n}].when", files)
+            _assigns(m.get("sets", []), f"{where}.moves[{n}].sets", files)
 
 
 def text_keys(profile):
@@ -236,7 +262,8 @@ def check(profile):
     known = set(TEXT) | set(own_text) | {"scripts", "linux_scripts", "picture", "display_hint", "graphics_hint", "options",
                                          "settings", "texts", "setup_space", "art", "disc_formats", "build_time",
                                          "documents", "console", "discs", "source_bundle", "maintainer_folder",
-                                         "build_sources", "carried", "controls_table", "editions", "chosen_in_drive"}
+                                         "build_sources", "carried", "controls_table", "editions", "chosen_in_drive",
+                                         "other_disc_formats", "added_disc"}
     if set(profile) - known:
         raise ValueError(f"{PROFILE}: unknown keys {sorted(set(profile) - known)}")
     for key in TEXT + own_text:
@@ -272,6 +299,13 @@ def check(profile):
         _text(profile["setup_space"], "setup_space", r"about [^\x00-\x1f\"\\@$`]+")
     if tuple(profile.get("disc_formats") or ()) not in DISC_WORDS:
         raise ValueError(f"{PROFILE}: disc_formats is one of {[list(k) for k in DISC_WORDS]}")
+    if "other_disc_formats" in profile:
+        others = profile["other_disc_formats"]
+        if (not isinstance(others, list) or not others or len(set(others)) != len(others)
+                or any(x not in OTHER_DISC_FORMATS for x in others)):
+            raise ValueError(f"{PROFILE}: other_disc_formats lists some of {list(OTHER_DISC_FORMATS)} once each")
+        if len(profile.get("discs") or []) < 2:
+            raise ValueError(f"{PROFILE}: other_disc_formats is for a game with other discs (discs)")
     texts = profile.get("texts", {})
     if not isinstance(texts, dict) or set(texts) - set(plan["texts"]):
         raise ValueError(f"{PROFILE}: texts gives some of the console's texts: {sorted(plan['texts'])}")
@@ -282,6 +316,21 @@ def check(profile):
     if "chosen_in_drive" in profile and (not isinstance(profile["chosen_in_drive"], bool) or len(discs(profile)) < 2
                                          or not console(profile).get("disc_items")):
         raise ValueError(f"{PROFILE}: chosen_in_drive is true or false, for a game of several discs read while it runs")
+    added = profile.get("added_disc")
+    if added is not None:
+        if not isinstance(added, dict) or set(added) != {"name", "label", "disc", "serial", "file", "missing", "note"}:
+            raise ValueError(f"{PROFILE}: added_disc needs name, label, disc, serial, file, missing and note")
+        if any("{added}" not in json.dumps(plan["setup"][system]) for system in ("windows", "linux")):
+            raise ValueError(f"{PROFILE}: a {plan['system']} game's setup adds nothing from another disc (added_disc)")
+        _text(added["name"], "added_disc.name", r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
+        if added["name"] in {d["name"] for d in discs(profile)}:
+            raise ValueError(f"{PROFILE}: added_disc.name is a name of its own, not one of the game's discs'")
+        for key in ("label", "disc", "missing", "note"):
+            _text(added[key], f"added_disc.{key}")
+        _text(added["serial"], "added_disc.serial", PATTERNS["serial"])
+        _text(added["file"], "added_disc.file", r"\{region\}/[^\x00-\x1f\"\\@$`]+")
+        if not any(st["page"] == "audio" for st in settings(profile)):
+            raise ValueError(f"{PROFILE}: added_disc is for a setting on the Audio tab, where its notes are shown")
     table = profile.get("controls_table")
     if table is not None:
         count = len(table["columns"]) if isinstance(table, dict) and isinstance(table.get("columns"), list) else 0
@@ -469,18 +518,21 @@ def discs(profile):
     number (0: any) and whether setup needs it. The first is the disc the player chooses. A console that gives discs to
     setup and the game by the discs' own arguments (disc_items) gives each its setup and play items ({path}: its image),
     the first disc's and the others' unless the disc names its own; a disc may also be given in an environment variable
-    (env, the images '|' between them), have been kept by an earlier launcher under other launcher.ini keys (legacy), and
-    have a text for the status line while it is not found (missing)."""
+    (env, the images '|' between them), have been kept by an earlier launcher under other launcher.ini keys (legacy), have
+    been given to the game by an earlier launcher in other variables, which are cleared as the game starts (env_legacy),
+    and have texts for the status line while it is not found (missing) and while it is the one chosen (chosen)."""
     given = profile.get("discs")
     plan = console(profile)
     items = plan.get("disc_items") or {"first": {"setup": [], "play": []}, "others": {"setup": [], "play": []}}
     if given is None:
         return [{"name": "game", "label": profile["disc"], "products": [], "number": 0, "required": True,
-                 "setup": items["first"]["setup"], "play": items["first"]["play"], "env": "", "legacy": [], "missing": ""}]
+                 "setup": items["first"]["setup"], "play": items["first"]["play"], "env": "", "legacy": [], "missing": "",
+                 "chosen": "", "env_legacy": []}]
     if not isinstance(given, list) or not 1 <= len(given) <= 8:
         raise ValueError(f"{PROFILE}: discs lists one to eight discs")
     out, names = [], set()
-    may = {"name", "label", "products", "number", "required", "setup", "play", "env", "legacy", "missing"}
+    may = {"name", "label", "products", "number", "required", "setup", "play", "env", "legacy", "missing", "chosen",
+           "env_legacy"}
     for n, disc in enumerate(given):
         if not isinstance(disc, dict) or not {"name", "label"} <= set(disc) <= may:
             raise ValueError(f"{PROFILE}: discs[{n}] has a name and a label, and may have {sorted(may - {'name', 'label'})}")
@@ -501,7 +553,8 @@ def discs(profile):
         own = items["first" if n == 0 else "others"]
         entry = {"name": disc["name"], "label": disc["label"], "products": products, "number": number, "required": required,
                  "setup": disc.get("setup", own["setup"]), "play": disc.get("play", own["play"]), "env": disc.get("env", ""),
-                 "legacy": disc.get("legacy", []), "missing": disc.get("missing", "")}
+                 "legacy": disc.get("legacy", []), "missing": disc.get("missing", ""), "chosen": disc.get("chosen", ""),
+                 "env_legacy": disc.get("env_legacy", [])}
         for key in ("setup", "play"):
             if not isinstance(entry[key], list) or any(not isinstance(x, str) or not re.fullmatch(r"[^\x00-\x1f\"\\$`]+", x)
                                                        for x in entry[key]):
@@ -511,8 +564,12 @@ def discs(profile):
         if not isinstance(entry["legacy"], list) or any(not isinstance(k, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", k)
                                                         for k in entry["legacy"]):
             raise ValueError(f"{PROFILE}: discs[{n}].legacy lists launcher.ini keys")
-        if entry["missing"]:
-            _text(entry["missing"], f"discs[{n}].missing")
+        if not isinstance(entry["env_legacy"], list) or any(not isinstance(k, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]*", k)
+                                                            for k in entry["env_legacy"]):
+            raise ValueError(f"{PROFILE}: discs[{n}].env_legacy lists environment variables")
+        for key in ("missing", "chosen"):
+            if entry[key]:
+                _text(entry[key], f"discs[{n}].{key}")
         out.append(entry)
     return out
 
@@ -582,14 +639,26 @@ def texts(profile):
     return {key: value.replace("{system}", profile["system"]) for key, value in out.items()}
 
 
+def disc_noun(profile):
+    """What the player is asked to choose, after "your <disc>": "disc", or of several discs the first one's label."""
+    listed = discs(profile)
+    return listed[0]["label"] if len(listed) > 1 else "disc"
+
+
 def disc_words(profile):
     return DISC_WORDS[tuple(profile["disc_formats"])]
+
+
+def other_disc_formats(profile):
+    """The images the launcher looks at for the game's other discs and offers in Add disc…: other_disc_formats, when the
+    game reads more kinds for them than setup reads for the first, else disc_formats' (as the chooser lists them)."""
+    return list(profile.get("other_disc_formats") or disc_words(profile)["patterns"])
 
 
 ITEM_STRUCT = ["// A shape of the Home picture or the emblem (release/game.json art.picture, art.emblem.items). kind: 0 a gradient",
                "// (v: its box, the box it fills, its angle; colors from and to), 1 dots (v: x from, below, step, y from, below,",
                "// step, size), 2 a line (v: x1, y1, x2, y2, width), 3 a polygon (points), 4 an ellipse (v: its box), 5 a glow",
-               "// (v: its ellipse; colors centre and edge), 6 an arc (v: box, start, sweep, width), 7 the emblem (v: x, y, size,",
+               "// (v: its ellipse, its focus; colors centre and edge), 6 an arc (v: box, start, sweep, width, turn), 7 the emblem (v: x, y, size,",
                "// angle), 8 a clip to v's box until the 9 that closes it.",
                "struct Item { int kind; unsigned color, color2; float v[9]; int count; const float (*points)[2]; };"]
 
@@ -615,10 +684,13 @@ def _items_code(items, name, argb):
                 count = len(item["points"])
                 lines.append(f"inline constexpr float {points}[][2] = {{" +
                              ", ".join("{" + _float(x) + ", " + _float(y) + "}" for x, y in item["points"]) + "};")
-            elif kind in ("ellipse", "glow", "clip"):
+            elif kind in ("ellipse", "clip"):
                 v = list(item["box"])
+            elif kind == "glow":
+                box = item["box"]
+                v = box + list(item.get("focus", [box[0] + box[2] / 2, box[1] + box[3] / 2]))
             elif kind == "arc":
-                v = item["box"] + [item["start"], item["sweep"], item["width"]]
+                v = item["box"] + [item["start"], item["sweep"], item["width"], item.get("turn", 0)]
             elif kind == "emblem":
                 v = list(item["at"])
             rows.append(f"    Item{{{number}, {argb(color)}, {argb(color2)}, {{{', '.join(_float(x) for x in v)}}}, {count}, {points}}},")
@@ -644,6 +716,9 @@ def header(profile=None):
     for key in text_keys(p):
         lines.append(f"#define GAME_{key.upper()} {_narrow(p[key])}")
         lines.append(f"#define GAME_{key.upper()}_W {_wide(p[key])}")
+    # (what the player is asked to choose: "disc", or of several the first's label: "your <disc> Disc 1 (<serial>)")
+    lines.append(f"#define GAME_DISC_NOUN {_narrow(disc_noun(p))}")
+    lines.append(f"#define GAME_DISC_NOUN_W {_wide(disc_noun(p))}")
     # (WinSparkle's dialogs read "&" in a name as a keyboard-shortcut mark and drop it)
     lines.append(f"#define GAME_UPDATER_NAME_W {_wide(p['app'].replace(' & ', ' and ').replace('&', ' and '))}")
     words = disc_words(p)
@@ -661,6 +736,9 @@ def header(profile=None):
         f"#define GAME_CHOOSE_W {_wide(words['choose'])}",
         f"#define GAME_DISC_KIND_W {_wide(words['kind'])}",
         "#define GAME_DISC_PATTERN_W L\" (" + ", ".join("*." + x for x in patterns) + ")\\0" + ";".join("*." + x for x in patterns) + "\\0\"",
+        "// Add disc…'s chooser: the images the game reads for its other discs (other_disc_formats).",
+        "#define GAME_OTHER_DISC_PATTERN_W L\" (" + ", ".join("*." + x for x in other_disc_formats(p)) + ")\\0"
+        + ";".join("*." + x for x in other_disc_formats(p)) + "\\0\"",
         "// With editions the disc chooser also takes a mod's patch, which setup applies to the disc.",
         ("#define GAME_SETUP_PATTERN_W L\" (" + ", ".join("*." + x for x in patterns + ["xdelta"]) + ")\\0"
          + ";".join("*." + x for x in patterns + ["xdelta"]) + "\\0\"") if editions(p) else
@@ -768,6 +846,7 @@ def linux_header(profile=None):
              "#pragma once", "#include <array>", ""]
     for key in text_keys(p):
         lines.append(f"#define GAME_{key.upper()} {_c(p[key])}")
+    lines.append(f"#define GAME_DISC_NOUN {_c(disc_noun(p))}")
     lines += ["", "namespace game::art {",
               f"inline constexpr const char* kicker = {_c(art['title'][0])};",
               f"inline constexpr const char* name = {_c(art['title'][1] if len(art['title']) > 1 else '')};",
@@ -784,6 +863,7 @@ def linux_header(profile=None):
               f"inline constexpr const char* choose = {_c(disc_words(p)['choose'])};",
               f"inline constexpr const char* disc_kind = {_c(disc_words(p)['kind'])};",
               f"inline constexpr const char* disc_patterns = {_c(';'.join(disc_words(p)['patterns']))};",
+              f"inline constexpr const char* other_disc_patterns = {_c(';'.join(other_disc_formats(p)))};",
               "// (with editions the setup chooser also takes a mod's patch, which setup applies to the disc)",
               f"inline constexpr const char* setup_patterns = {_c(';'.join(disc_words(p)['patterns'] + (['xdelta'] if editions(p) else [])))};",
               "// A mod setup also builds (editions): named on the ready marker's second line, with its own folder in the player's",
@@ -945,6 +1025,12 @@ def settings_header(profile=None):
         s["_other_sets"] = assigns((s.get("other") or {}).get("sets"))
         lines += [f"inline constexpr core::Choice choices_{n}[] = {{", *rows, "};"]
         s["_absent"] = absent
+        s["_moves"] = "{}"
+        if s.get("moves"):
+            moves = ["    core::Move{" + ", ".join([assigns(m["when"]), _c(m["value"]), assigns(m.get("sets"))]) + "},"
+                     for m in s["moves"]]
+            lines += [f"inline constexpr core::Move moves_{n}[] = {{", *moves, "};"]
+            s["_moves"] = f"moves_{n}"
     lines.append("inline constexpr core::Setting settings[] = {")
     stores = {"keys": "Keys", "launcher": "Launcher", "file": "File"}
     for n, s in enumerate(table):
@@ -962,7 +1048,8 @@ def settings_header(profile=None):
             str(standard), other_text, f"core::Automatic::{automatic}", "true" if s.get("linux", True) else "false",
             "true" if s.get("play_kept", True) else "false", _c(s.get("file", "")), _c(s.get("number", "")),
             "true" if s.get("quoted") else "false", s["_absent"], _c("|".join(s.get("unchanged", []))),
-            _c(s.get("moved_from", ""))]) + "},")
+            _c(s.get("moved_from", "")),
+            _c("|".join(f"{k}={v}" for k, v in s.get("moved_values", {}).items())), s["_moves"]]) + "},")
     lines += ["};", "}  // namespace game", ""]
     return "\n".join(lines).encode("utf-8")
 
@@ -972,7 +1059,9 @@ RUNTIME = {"source", "root", "region", "user", "local", "tools", "installations"
            "extra", "previous", "logs", "disc_setup", "disc_play", "path",
            # an edition's: where its keys.ini and quick saves are ({user}, or a mod's folder in it), its memory card, and
            # the mod's patch setup applies to the disc
-           "game_data", "memory_card", "patch"}
+           "game_data", "memory_card", "patch",
+           # the image of the disc that adds to a build (added_disc)
+           "added"}
 
 
 def _template_text(text, profile, where):
@@ -1026,9 +1115,11 @@ def commands_header(profile=None):
              "struct Variable { std::string_view name, value, flag; bool file, keep; };",
              "// A disc: its name, label, products ('|' between) and header number, whether setup needs it, the arguments setup and",
              "// the game are given for it ({path}: its image), the variable it is given in, an earlier launcher's launcher.ini",
-             "// keys for it ('|' between) and the status line's text while it is not found.",
+             "// keys for it ('|' between), the status line's texts while it is not found and while it is the one chosen, and",
+             "// an earlier launcher's variables for it, cleared as the game starts ('|' between).",
              "struct Disc { std::string_view name, label, products; int number; bool required;",
-             "              std::span<const std::string_view> setup, play; std::string_view env, legacy, missing; };"]
+             "              std::span<const std::string_view> setup, play; std::string_view env, legacy, missing, chosen,",
+             "              env_legacy; };"]
 
     def items(name, values):
         lines.append(f"inline constexpr std::string_view {name}[] = {{" + ", ".join(_c(v) for v in values) + "};")
@@ -1055,8 +1146,16 @@ def commands_header(profile=None):
     for n, d in enumerate(discs(p)):
         lines.append("    Disc{" + ", ".join([_c(d["name"]), _c(d["label"]), _c("|".join(d["products"])), str(d["number"]),
                                              "true" if d["required"] else "false", f"disc_setup_{n}", f"disc_play_{n}",
-                                             _c(d["env"]), _c("|".join(d["legacy"])), _c(d["missing"])]) + "},")
+                                             _c(d["env"]), _c("|".join(d["legacy"])), _c(d["missing"]), _c(d["chosen"]),
+                                             _c("|".join(d["env_legacy"]))]) + "},")
     lines.append("};")
+    added = p.get("added_disc") or dict.fromkeys(("name", "label", "disc", "serial", "file", "missing", "note"), "")
+    lines += ["// Another disc of the player's that adds to the finished build (added_disc; an empty name: none): its word in",
+              "// recomplauncher.json, what it gives, the disc, the file setup makes of it, and the Audio tab's note without and with it.",
+              "struct AddedDisc { std::string_view name, label, disc, serial, file, missing, note; };",
+              "inline constexpr AddedDisc added_disc{" + ", ".join(
+                  _c(_template_text(added[k], p, "added_disc.file") if k == "file" else added[k])
+                  for k in ("name", "label", "disc", "serial", "file", "missing", "note")) + "};"]
     lines += [f"inline constexpr std::string_view play_folder = {_c(_template_text(c['play']['folder'], p, 'play.folder'))};",
               f"inline constexpr std::string_view verify_folder = {_c(_template_text(c['verify']['folder'], p, 'verify.folder'))};",
               f"inline constexpr std::string_view region = {_c(_template_text(c['region'], p, 'region'))};",
@@ -1100,6 +1199,9 @@ def commands_header(profile=None):
               "// The disc images looked at beside the one chosen (disc_formats), and whether the game is given its discs' paths",
               "// in the system's code page for older programs (a path with letters it lacks: by its short name).",
               _array("std::string_view", "disc_formats", [_c(x) for x in p["disc_formats"]]),
+              "// The images looked at beside it and offered by Add disc for the other discs (other_disc_formats: those the",
+              "// game reads for them, when it reads more kinds than setup does).",
+              _array("std::string_view", "other_disc_formats", [_c(x) for x in other_disc_formats(p)]),
               "// Where Home's serial line is: above the picture (36) or on it, above the heading (381).",
               f"inline constexpr int home_serial_y = {int(c.get('home_serial_y', 36))};",
               f"inline constexpr bool ansi_paths = {'true' if c.get('ansi_paths') else 'false'};",
