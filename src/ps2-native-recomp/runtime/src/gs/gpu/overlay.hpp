@@ -9,7 +9,8 @@
 namespace ps2::gs::gpu {
 
 // rgba: straight alpha, red in the low byte, `width` x `height`, its top left corner at x, y in window pixels. nullptr takes it away.
-void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t x, std::uint32_t y);
+// `dim` (0 to 1): how much of the game's light is taken away in the rest of the window.
+void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t x, std::uint32_t y, float dim = 0.0f);
 // The last picture of the game once more, with the picture look of now and the overlay: for a game that waits (the menu is open) and
 // sends no new pictures. False when there is no window surface or no picture yet.
 bool present_again();

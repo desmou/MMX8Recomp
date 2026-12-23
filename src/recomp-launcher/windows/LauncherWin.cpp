@@ -541,7 +541,12 @@ void move_settings() {
     if (!any || standalone) return;
     auto texts = file_texts();
     texts["launcher"] = read_file(launcher_file());
-    if (texts["launcher"].empty() || !core::move_settings(table, texts)) return;
+    if (texts["launcher"].empty()) return;
+    // (keys.ini as it is, or as its first start makes it, when a setting goes there)
+    std::string keys;
+    if (core::moves_to_keys(table, texts["launcher"])) texts["keys"] = keys = keys_text();
+    if (!core::move_settings(table, texts)) return;
+    if (texts["keys"] != keys) write_setting(keys_file(), texts["keys"]);
     for (const auto& f : game::commands::files)
         if (texts[std::string(f.name)] != read_file(file_path(f))) write_setting(file_path(f), texts[std::string(f.name)]);
     write_setting(launcher_file(), texts["launcher"]);
@@ -793,12 +798,11 @@ int managed_play(const std::vector<std::wstring>& given) {
     auto was = current_settings();
     auto kept = was, run = was;
     const bool big_picture = env(L"RECOMPLAUNCHER_MODE") == L"bigpicture";
-    // The window as RecompLauncher's mode wants it, for this run; launcher.ini's choice is the launcher's own window's.
+    // The window as RecompLauncher's mode wants it, for this run; the player's own choice is the launcher's own window's.
     // (A game that keeps its window in its own files: Big Picture makes it fullscreen for the run.)
-    if (int window = setting_index("window"); window >= 0 && game::commands::window_by_mode)
-        run.value[window] = big_picture ? "1" : "0";
     std::vector<std::string> words, ignored;
-    if (big_picture && !game::commands::window_by_mode) words.push_back("--fullscreen");
+    if (big_picture) words.push_back("--fullscreen");
+    else if (game::commands::window_by_mode && setting_index("window") >= 0) words.push_back("--windowed");
     for (size_t i = 1; i < args.size(); ++i) {
         std::string word;
         for (wchar_t c : args[i]) word += c < 128 ? static_cast<char>(c) : '?';

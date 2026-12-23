@@ -115,6 +115,7 @@ struct Overlay {
     WGPUBuffer pixels = nullptr, rect = nullptr;
     std::uint64_t capacity = 0;  // bytes of `pixels`
     std::uint32_t x = 0, y = 0, width = 0, height = 0;
+    float dim = 0.0f;
     bool on = false;
 } g_overlay;
 std::uint32_t g_field = 0, g_last_width = 0, g_last_height = 0;
@@ -3976,8 +3977,11 @@ void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPass
     wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
     if (!pipeline && g_overlay.on && g_overlay.group && g_surface_width && g_surface_height) {
         // the panel's own rectangle, cut to the window (a window made smaller than the panel shows its top left part)
-        const std::uint32_t ox = std::min(g_overlay.x, g_surface_width - 1), oy = std::min(g_overlay.y, g_surface_height - 1);
-        const std::uint32_t ow = std::min(g_overlay.width, g_surface_width - ox), oh = std::min(g_overlay.height, g_surface_height - oy);
+        // or the whole window, where the game around the panel is dimmed
+        const bool whole = g_overlay.dim > 0.0f;
+        const std::uint32_t ox = whole ? 0 : std::min(g_overlay.x, g_surface_width - 1), oy = whole ? 0 : std::min(g_overlay.y, g_surface_height - 1);
+        const std::uint32_t ow = whole ? g_surface_width : std::min(g_overlay.width, g_surface_width - ox),
+                            oh = whole ? g_surface_height : std::min(g_overlay.height, g_surface_height - oy);
         wgpuRenderPassEncoderSetViewport(rp, static_cast<float>(ox), static_cast<float>(oy), static_cast<float>(ow), static_cast<float>(oh), 0.0f, 1.0f);
         wgpuRenderPassEncoderSetPipeline(rp, g_hdr.drawing && g_overlay.pipeline_hdr ? g_overlay.pipeline_hdr : g_overlay.pipeline);
         wgpuRenderPassEncoderSetBindGroup(rp, 0, g_overlay.group, 0, nullptr);
@@ -7130,9 +7134,10 @@ bool present(const DisplaySource &src) {
 
 namespace {
 
-// The overlay's shader: a triangle that covers the viewport (set to the panel's rectangle), each pixel read from the buffer.
+// The overlay's shader: a triangle that covers the viewport (the panel's rectangle, or the window), each pixel read from the buffer. Where
+// the viewport is larger than the panel, black at `dim` darkens the game; the panel itself lies on the darkened game.
 constexpr const char *kOverlayShader = R"(
-struct Rect { x: u32, y: u32, width: u32, height: u32 };
+struct Rect { x: u32, y: u32, width: u32, height: u32, dim: f32, a: f32, b: f32, c: f32 };
 @group(0) @binding(0) var<storage, read> pixels: array<u32>;
 @group(0) @binding(1) var<uniform> rect: Rect;
 @vertex
@@ -7142,9 +7147,16 @@ fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
 }
 @fragment
 fn fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
-    let x = min(u32(max(at.x - f32(rect.x), 0.0)), rect.width - 1u);
-    let y = min(u32(max(at.y - f32(rect.y), 0.0)), rect.height - 1u);
-    return unpack4x8unorm(pixels[y * rect.width + x]);
+    let left = at.x - f32(rect.x);
+    let top = at.y - f32(rect.y);
+    if (rect.dim > 0.0 && (left < 0.0 || top < 0.0 || left >= f32(rect.width) || top >= f32(rect.height))) {
+        return vec4<f32>(0.0, 0.0, 0.0, rect.dim);
+    }
+    let x = min(u32(max(left, 0.0)), rect.width - 1u);
+    let y = min(u32(max(top, 0.0)), rect.height - 1u);
+    let p = unpack4x8unorm(pixels[y * rect.width + x]);
+    let alpha = 1.0 - (1.0 - p.a) * (1.0 - rect.dim);
+    return vec4<f32>(p.rgb * p.a / max(alpha, 0.001), alpha);
 }
 )";
 
@@ -7194,7 +7206,7 @@ bool make_overlay_pipeline() {
     g_overlay.pipeline_hdr = wgpuDeviceCreateRenderPipeline(g_device, &rd);
     wgpuShaderModuleRelease(module);
     wgpuPipelineLayoutRelease(pipeline_layout);
-    g_overlay.rect = make_buffer(16, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    g_overlay.rect = make_buffer(32, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
     if (!g_overlay.pipeline) std::fprintf(stderr, "[gpu] cannot make the overlay's pipeline: the quick menu is not shown\n");
     return g_overlay.pipeline != nullptr;
 }
@@ -7376,7 +7388,7 @@ void draw_counter(WGPURenderPassEncoder rp) {
 
 }  // namespace
 
-void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t x, std::uint32_t y) {
+void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t x, std::uint32_t y, float dim) {
     post::drain();
     if (!rgba || !width || !height || !g_surface) {
         g_overlay.on = false;
@@ -7396,7 +7408,7 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
         be[0].size = WGPU_WHOLE_SIZE;
         be[1].binding = 1;
         be[1].buffer = g_overlay.rect;
-        be[1].size = 16;
+        be[1].size = 32;
         WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
         bd.layout = g_overlay.layout;
         bd.entryCount = 2;
@@ -7405,8 +7417,12 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
     }
     ++g_picture_epoch;
     wgpuQueueWriteBuffer(g_queue, g_overlay.pixels, 0, rgba, bytes);
-    const std::uint32_t rect[4] = {x, y, width, height};
-    wgpuQueueWriteBuffer(g_queue, g_overlay.rect, 0, rect, sizeof rect);
+    const struct {
+        std::uint32_t x, y, width, height;
+        float dim, unused[3];
+    } rect = {x, y, width, height, dim, {}};
+    wgpuQueueWriteBuffer(g_queue, g_overlay.rect, 0, &rect, sizeof rect);
+    g_overlay.dim = dim;
     g_overlay.x = x;
     g_overlay.y = y;
     g_overlay.width = width;

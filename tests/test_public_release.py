@@ -116,8 +116,8 @@ class Manifest(unittest.TestCase):
         self.assertEqual(package.GAME["memory_card"], "mmx8.ps2")
         # RecompLauncher offers every setting the launchers have.
         self.assertEqual([s["id"] for s in self.profile["settings"]],
-                         ["window", "aspect", "scale", "fps", "vsync", "look", "sharp_2d", "texture_pack",
-                          "fps_counter", "hdr", "hdr_paper_white", "hdr_peak", "voices", "button_prompts", "stick_deadzone"])
+                         ["stick_deadzone", "window", "fps", "aspect", "vsync", "hdr", "hdr_paper_white", "hdr_peak",
+                          "scale", "look", "sharp_2d", "texture_pack", "voices", "fps_counter", "button_prompts"])
         self.assertEqual({s["id"] for s in self.profile["settings"]}, {s["name"] for s in recomp_profile.settings()})
         # The game has no ultrawide picture: 4:3 or 16:9.
         self.assertFalse(package.GAME["picture"]["ultrawide"])
@@ -135,14 +135,9 @@ class Manifest(unittest.TestCase):
         self.assertEqual([(c["label"], c["args"]) for c in setting["choices"]],
                          [("In-game setting", []), ("Off", ["--texture-pack=off"]), ("On", ["--texture-pack=on"])])
         host = ROOT / package.VENDORED / "host"
-        menu = (host / "quickmenu.cpp").read_text(encoding="utf-8")
-        self.assertIn('"Texture pack:  < off >"', menu)
-        self.assertIn('"Texture pack:  < on >"', menu)
-        self.assertRegex(menu.split("Command Menu::side()")[1], r"Command::texture_pack")
         # The game reads and writes the launcher's line of keys.ini, and takes a file without one as on.
         keymap = (host / "keymap.cpp").read_text(encoding="utf-8")
         self.assertIn('name == "texturepack"', keymap)
-        self.assertIn('"texture_pack = "', keymap)
         self.assertIn("std::atomic<bool> texture_pack{true};",
                       (ROOT / package.VENDORED / "runtime/include/ps2/system.hpp").read_text(encoding="utf-8"))
         self.assertIn("# texture_pack = on", (ROOT / "scripts/keys.ini").read_text(encoding="utf-8").splitlines())
@@ -159,7 +154,6 @@ class Manifest(unittest.TestCase):
         self.assertEqual(lines, ["voices " + " | ".join(c["label"] for c in own["choices"])])
         self.assertIn('"$here/mmx8-voices.txt" > "$game/voices.txt"', (ROOT / "scripts/build_game.sh").read_text(encoding="utf-8"))
         host = ROOT / package.VENDORED / "host"
-        self.assertIn('return "Voices:  < " + v.voices_next', (host / "quickmenu.cpp").read_text(encoding="utf-8"))
         self.assertIn('name == "voices"', (host / "keymap.cpp").read_text(encoding="utf-8"))
         self.assertIn('game_dir / "voices.bin"', (host / "main.cpp").read_text(encoding="utf-8"))
         self.assertIn("# voices = english", (ROOT / "scripts/keys.ini").read_text(encoding="utf-8").splitlines())

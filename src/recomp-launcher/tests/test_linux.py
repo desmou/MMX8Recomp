@@ -261,6 +261,8 @@ class LinuxLauncher(unittest.TestCase):
         self.assertIn("arg --window\n", game)
         self.sh("managed", 'export RECOMPLAUNCHER_DATA="$T/rl" RECOMPLAUNCHER_MODE=bigpicture; "$D/$P" --play')
         self.assertIn("arg --fullscreen\n", self.sh("managed", 'cat "$R.game"'))
+        # (the mode's window is that run's: the player's own choice in keys.ini stays)
+        self.assertNotIn("\nwindow =", self.sh("managed", 'cat "$T/rl/keys.ini"'))
         self.assertIn("Unsupported Play option", self.sh("managed", 'export RECOMPLAUNCHER_DATA="$T/rl"; "$D/$P" --play --fly=yes',
                                                          code=1))
         self.assertEqual(self.sh("managed", 'export RECOMPLAUNCHER_DATA="$T/rl"; "$D/$P" --prepare-content'),

@@ -47,7 +47,7 @@ constexpr Info kInfo[ActionCount] = {
     {"select", ""},
     {"roll", "roll: while it is held, the walk keys push the right stick as well, which is God of War's evade roll"},
     {"rage", "one key that presses L3 and R3 together (God of War's rage)"},
-    {"help", "a key that shows the key card at once (none by default: F1 opens the quick menu, whose Keys entry shows the card)"},
+    {"help", "a key that shows the key card at once (none by default: F1 opens the quick menu, whose Controls tab has the keys)"},
     {"menu", "another key for the quick menu (none by default: F1 opens it; on a controller: hold Select, then press Start, or press the Guide button)"},
 };
 
@@ -157,11 +157,9 @@ std::string with_line(const std::string &file_text, const std::string &name, con
 
 }  // namespace
 
-std::string with_look(const std::string &file_text, int look) { return with_line(file_text, "look", std::string("look = ") + look_word(look)); }
-
-std::string with_scale(const std::string &file_text, int scale) { return with_line(file_text, "scale", "scale = " + std::to_string(scale)); }
-
-std::string with_fps(const std::string &file_text, int fps) { return with_line(file_text, "fps", "fps = " + (fps > 0 ? std::to_string(fps) : std::string("off"))); }
+std::string with_setting(const std::string &file_text, const std::string &key, const std::string &value) {
+    return with_line(file_text, squash(key), key + " = " + value);
+}
 
 const char *sharp_2d_word(int sharp) {
     static const char *const kWords[] = {"soft", "sharp", "sharpest"};
@@ -176,40 +174,26 @@ const char *vsync_word(int vsync) {
     static const char *const kWords[] = {"fast", "on", "off"};
     return kWords[vsync >= 0 && vsync <= 2 ? vsync : 0];
 }
-std::string with_stick_deadzone(const std::string &file_text, int percent) {
-    return with_line(file_text, "stickdeadzone", "stick_deadzone = " + std::to_string(percent));
-}
-std::string with_fps_counter(const std::string &file_text, int counter) {
-    return with_line(file_text, "showfps", std::string("show_fps = ") + fps_counter_word(counter));
-}
-std::string with_vsync(const std::string &file_text, int vsync) { return with_line(file_text, "vsync", std::string("vsync = ") + vsync_word(vsync)); }
-std::string with_hdr(const std::string &file_text, bool on) { return with_line(file_text, "hdr", std::string("hdr = ") + (on ? "on" : "off")); }
-std::string with_hdr_paper(const std::string &file_text, int nits) {
-    return with_line(file_text, "hdrpaperwhite", "hdr_paper_white = " + (nits > 0 ? std::to_string(nits) : std::string("windows")));
-}
 const char *button_prompts_word(int prompts) {
     static const char *const kWords[] = {"auto", "original", "playstation", "xbox", "switch"};
     return kWords[prompts >= 0 && prompts <= 4 ? prompts : 0];
 }
-std::string with_button_prompts(const std::string &file_text, int prompts) {
-    return with_line(file_text, "buttonprompts", std::string("button_prompts = ") + button_prompts_word(prompts));
-}
-std::string with_hdr_peak(const std::string &file_text, int nits) {
-    return with_line(file_text, "hdrpeak", "hdr_peak = " + (nits > 0 ? std::to_string(nits) : std::string("off")));
-}
-std::string with_widescreen(const std::string &file_text, int shape) {
-    return with_line(file_text, "widescreen", std::string("widescreen = ") + (shape == 2 ? "ultrawide" : shape == 1 ? "on" : "off"));
-}
-std::string with_motion_blur(const std::string &file_text, bool on) { return with_line(file_text, "motionblur", std::string("motion_blur = ") + (on ? "on" : "off")); }
-std::string with_free_camera(const std::string &file_text, bool on) { return with_line(file_text, "freecamera", std::string("free_camera = ") + (on ? "on" : "off")); }
-std::string with_texture_pack(const std::string &file_text, bool on) { return with_line(file_text, "texturepack", std::string("texture_pack = ") + (on ? "on" : "off")); }
 std::string voices_word(const std::string &name) { return squash(name); }
-std::string with_voices(const std::string &file_text, const std::string &name) { return with_line(file_text, "voices", "voices = " + voices_word(name)); }
-std::string with_sharp_2d(const std::string &file_text, int sharp) { return with_line(file_text, "sharp2d", std::string("sharp_2d = ") + sharp_2d_word(sharp)); }
 
-bool is_reserved(int input) {
-    return input == SDL_SCANCODE_F1 || input == SDL_SCANCODE_F2 || input == SDL_SCANCODE_F5 || input == SDL_SCANCODE_F8 || input == SDL_SCANCODE_F9 || input == SDL_SCANCODE_F11;
+// what the program does with a key of its own, "" for a key the game can have
+const char *reserved_for(int input) {
+    switch (input) {
+    case SDL_SCANCODE_F1: return "the quick menu";
+    case SDL_SCANCODE_F2: return "the next scaling filter";
+    case SDL_SCANCODE_F5: return "the quick save";
+    case SDL_SCANCODE_F8: return "the quick load";
+    case SDL_SCANCODE_F9: return "the problem report";
+    case SDL_SCANCODE_F11: return "the window mode";
+    default: return "";
+    }
 }
+
+bool is_reserved(int input) { return reserved_for(input)[0] != 0; }
 
 Config defaults() {
     Config c;
@@ -393,6 +377,11 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             else bad("hdr is off or on, ignored");
             continue;
         }
+        if (name == "window") {  // (the launcher starts the window by it; the quick menu writes it)
+            const std::string v = squash(value);
+            if (v != "windowed" && v != "fullscreen") bad("window is windowed or fullscreen, ignored");
+            continue;
+        }
         if (name == "buttonprompts") {
             const std::string v = squash(value);
             if (v == "auto" || v == "automatic") config.button_prompts = 0;
@@ -515,6 +504,9 @@ std::string default_file_text() {
         "\n# A controller's sticks: how much of a push (0 to 50 percent) counts as no push, for a stick that drifts. The rest of the\n"
         "# push is spread over the whole range. The game has a small dead zone of its own after this one. The quick menu (F1) writes it here.\n"
         "stick_deadzone = 0\n"
+        "\n# How the launcher opens the game: windowed or fullscreen. F11, Alt+Enter and the quick menu (F1) switch it while you play and\n"
+        "# write it here. --window and --fullscreen win over this line.\n"
+        "# window = windowed\n"
         "\n# The scaling filter: how the picture is enlarged to the window (F2 in the game goes to the next one and writes it here):\n"
         "#   sharp_edges   sharp, and the jagged stairs along edges are smoothed (the default)\n"
         "#   sharp         a cubic enlargement plus light sharpening: text and the health bar keep their edges\n"
@@ -604,7 +596,7 @@ std::string card_text(const Config &c) {
     line("Select", list(c, Select));
     line("D-pad (menus)", list(c, DpadUp) + ", " + list(c, DpadDown) + ", " + list(c, DpadLeft) + ", " + list(c, DpadRight));
     line("L3, R3 (sticks pressed in)", list(c, L3) + ", " + list(c, R3));
-    t += "\nF1: the quick menu (save, load, scaling filter, internal resolution, window mode, show or change keys, quit)";
+    t += "\nF1: the quick menu (quick save and load, every setting, these keys to change, quit)";
     if (!c.inputs[Menu].empty()) t += "; also " + list(c, Menu);
     t += "\nOn a controller: hold Select, then press Start (or press the Guide button)\n";
     t += "F5 quick save   F8 quick load   F9 something is wrong   F11 or Alt+Enter full screen\n";
@@ -648,7 +640,7 @@ bool assign_input(Config &config, int action, int input, std::vector<int> &chang
     changed.clear();
     if (action < 0 || action >= kChangeableCount) return false;
     if (is_reserved(input)) {
-        message = input_name(input) + " belongs to the program. Press another key.";
+        message = input_name(input) + " is kept for " + reserved_for(input) + ". Press another key.";
         return false;
     }
     const std::vector<int> old = config.inputs[action];
@@ -681,12 +673,19 @@ bool assign_input(Config &config, int action, int input, std::vector<int> &chang
     return true;
 }
 
-void restore_default_inputs(Config &config, std::vector<int> &changed) {
+void restore_default_inputs(Config &config, int action, std::vector<int> &changed) {
     changed.clear();
     const Config d = defaults();
-    for (int a = 0; a < kChangeableCount; ++a) {
-        if (config.inputs[a] == d.inputs[a]) continue;
-        config.inputs[a] = d.inputs[a];
+    for (int a = 0; a < ActionCount; ++a) {
+        std::vector<int> keys = config.inputs[a];
+        if (a < kChangeableCount && (action < 0 || a == action)) {
+            keys = d.inputs[a];
+        } else if (action >= 0) {  // a button that has one of these keys now loses it
+            const std::vector<int> &back = d.inputs[action];
+            keys.erase(std::remove_if(keys.begin(), keys.end(), [&](int k) { return std::find(back.begin(), back.end(), k) != back.end(); }), keys.end());
+        }
+        if (keys == config.inputs[a]) continue;
+        config.inputs[a] = keys;
         changed.push_back(a);
     }
 }

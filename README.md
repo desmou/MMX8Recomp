@@ -41,7 +41,7 @@ Data/
   Source/                  The launcher's own files, unpacked from it
   Memory Cards/mmx8.ps2    Memory card
   keys.ini                 Keys and graphics settings
-  launcher.ini             The launcher's window setting
+  launcher.ini             The launcher's own settings
   states/                  Quick saves
   textures/                A texture pack, if you add one
   logs/                    The launcher's and the game's logs
@@ -107,11 +107,11 @@ With the game and launcher closed, back up `Memory Cards\mmx8.ps2`, `keys.ini` a
 
 ## Display and graphics
 
-Choose the settings in the launcher's **Display**, **Graphics**, **Audio** and **Interface** pages, or press **F1** during play to open the quick menu over the paused game. Both write the same lines of `keys.ini`.
+Choose the settings in the launcher's **Display**, **Graphics**, **Audio** and **Interface** pages, or press **F1** during play to open the quick menu over the paused game. It has the same settings on the same tabs, and both write the same lines of `keys.ini`.
 
 **Display**: how the picture reaches your screen.
 
-- **Window mode** opens the game in a window or fullscreen. **F11** or **Alt+Enter** switches during play.
+- **Window mode** opens the game in a window or fullscreen. **F11** or **Alt+Enter** switches during play, and the choice is kept.
 - **Frame rate** shows pictures made between the game's own 60 a second, for 120, 180 or 240 pictures a second on a screen that refreshes that fast. The game itself runs at its original speed, and its picture arrives about a hundredth of a second later. Original turns this off.
 - **Aspect ratio** chooses the console's 4:3 picture or **Widescreen (16:9)**. See [Widescreen](#widescreen) below. **F1** switches it during play.
 - **VSync** sets how pictures wait for the screen. **Fast** shows the newest picture at each refresh, with no tearing and no waiting. **On** makes every picture wait for a refresh. **Off** shows each picture at once, and a tear line can show.
@@ -204,7 +204,9 @@ A controller works as soon as it is plugged in; its buttons are those of the Pla
 | Start | Esc |
 | Select | Tab, Backspace |
 
-Press **F1** and choose **Keys** to see or change them during play, or use **Controls → Edit keys…** in the launcher to open `keys.ini`. The function keys belong to the program: **F1** quick menu, **F2** next scaling filter, **F5** quick save, **F8** quick load, **F9** problem report, **F11** or **Alt+Enter** fullscreen. On a controller, hold Select and press Start for the quick menu.
+Press **F1** and choose **Controls → Keyboard keys** to see or change them during play, or use **Controls → Edit keys…** in the launcher to open `keys.ini`. The function keys belong to the program: **F1** quick menu, **F2** next scaling filter, **F5** quick save, **F8** quick load, **F9** problem report, **F11** or **Alt+Enter** fullscreen. On a controller, hold Select and press Start for the quick menu.
+
+In the quick menu, the arrow keys or the D-pad move and change a value, **Enter** or Cross is OK, **Q** and **E** or L1 and R1 change the tab, **Del** or Square puts a setting back to its default, and **Backspace** or Circle goes back. **F1**, **Esc** or Select and Start together close it. The mouse works too. **Gameplay → Reset all options** puts every setting back; your keys stay.
 
 ## Known limitations
 

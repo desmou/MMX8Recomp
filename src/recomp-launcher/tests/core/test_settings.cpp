@@ -214,7 +214,7 @@ core::Values values(const Settings& s, bool fullscreen) {
         else if (name == "hdr_paper_white") value = s.paper ? std::to_string(s.paper) : "windows";
         else if (name == "hdr_peak") value = s.peak ? std::to_string(s.peak) : "off";
         else if (name == "button_prompts") value = prompt_words[s.prompts];
-        else if (name == "window") value = fullscreen ? "1" : "0";
+        else if (name == "window") value = fullscreen ? "fullscreen" : "windowed";
         else
             for (size_t i = 0; i < profile::options.size(); ++i)
                 if (name == profile::options[i].name) value = s.own[i] ? "on" : "off";
@@ -334,15 +334,28 @@ int main() {
         CHECK(core::apply_play(table, args, kept, run, true, ignored).empty());
         CHECK(ignored.size() == 1 && ignored[0] == "--hdr=on");
     }
-    // launcher.ini: the window mode, as the 1.1.0 launcher wrote it ([Launcher] Fullscreen=1) and reads it back.
+    // keys.ini: the window mode, which the game's quick menu writes too.
     {
-        auto v = core::read(table, "", "[Launcher]\r\nFullscreen=1\r\n", standard);
+        auto v = core::read(table, "window = Fullscreen\n", "", standard);
         CHECK(v == oracle::values(oracle::Settings{}, true));
         CHECK(core::game_arguments(table, v) == std::vector<std::string>{"--fullscreen"});
         CHECK(core::game_arguments(table, standard) == std::vector<std::string>{"--window"});
-        CHECK(core::write_launcher(table, "", v) == "[Launcher]\nFullscreen=1\n");
-        CHECK(core::write_launcher(table, "[Launcher]\r\nfullscreen=1\r\n", standard) == "[Launcher]\r\nfullscreen=0\r\n");
-        CHECK(core::write_launcher(table, "", v, true) == "[Launcher]\r\nFullscreen=1\r\n");  // as WritePrivateProfileString writes it
+        CHECK(core::write_keys(table, "# keys\n# window = windowed\n", standard, v) == "# keys\n# window = windowed\nwindow = fullscreen\n");
+        CHECK(core::write_keys(table, "window = fullscreen\nl1 = F\n", v, standard) == "window = windowed\nl1 = F\n");
+        CHECK(core::write_launcher(table, "disc=x.iso\n", v) == "disc=x.iso\n");
+    }
+    // ... and which launchers up to 0.5.2 of the first game kept in launcher.ini ([Launcher] Fullscreen=1): it moves once.
+    {
+        CHECK(core::moves_to_keys(table, "[Launcher]\r\nFullscreen=1\r\n") && !core::moves_to_keys(table, "[Launcher]\r\ndisc=x.iso\r\n"));
+        core::Texts old{{"launcher", "[Launcher]\r\ndisc=x.iso\r\nFullscreen=1\r\n"}, {"keys", "# window = windowed\nscale = 3\n"}};
+        CHECK(core::move_settings(table, old));
+        CHECK(old["launcher"] == "[Launcher]\r\ndisc=x.iso\r\n");
+        CHECK(old["keys"] == "# window = windowed\nscale = 3\nwindow = fullscreen\n");
+        CHECK(!core::move_settings(table, old));
+        core::Texts both{{"launcher", "Fullscreen=1\n"}, {"keys", "window = windowed\n"}};  // keys.ini has its own already
+        CHECK(core::move_settings(table, both) && both["launcher"].empty() && both["keys"] == "window = windowed\n");
+        core::Texts odd{{"launcher", "Fullscreen=7\n"}, {"keys", ""}};  // no choice of the launcher's: left out
+        CHECK(core::move_settings(table, odd) && odd["launcher"].empty() && odd["keys"].empty());
         CHECK(core::ini_value("disc=C:\\a b\\c.cue\nfullscreen=0\n", "DISC") == "C:\\a b\\c.cue");
     }
     // Labels: an unlisted number shows as the profile says.

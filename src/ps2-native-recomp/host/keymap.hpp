@@ -1,7 +1,7 @@
 #pragma once
 
 // The keyboard and mouse layout of a window run (docs/keys.md): which key or mouse button works which button of the console's
-// controller, the key file the player can edit (keys.ini), and the key card (the quick menu's Keys entry) made from what is in force.
+// controller, the key file the player can edit (keys.ini), and the key card (the help key) made from what is in force.
 
 #include <string>
 #include <vector>
@@ -18,7 +18,7 @@ enum Action {
     Start, Select,
     Roll,  // while held, the direction keys of the left stick push the right stick as well (God of War's evade roll)
     Rage,  // L3 and R3 pressed together, which one key can do and two keys can hardly
-    Help,  // a key for the key card (none by default; the quick menu's Keys entry shows it)
+    Help,  // a key for the key card (none by default; the quick menu's Controls tab has the keys)
     Menu,  // another key for the quick menu (none by default; F1 always opens it), host/quickmenu.cpp
     ActionCount
 };
@@ -57,43 +57,17 @@ constexpr int kLookCount = 6;
 constexpr int kDefaultLook = 5;
 const char *look_name(int look);           // "Soft + smooth edges", for the title and the key card
 const char *look_word(int look);           // the word written in keys.ini
-// keys.ini text with its 'look' line set to `look` (other lines untouched; the line is added at the end when missing)
-std::string with_look(const std::string &file_text, int look);
-// the same for the 'scale' line (the quick menu's resolution, used when the game starts the next time)
-std::string with_scale(const std::string &file_text, int scale);
-// the same for the 'fps' line (the quick menu's frame rate)
-std::string with_fps(const std::string &file_text, int fps);
-// the same for the 'sharp_2d' line (the quick menu's 2D art filter, used when the game starts the next time)
-std::string with_sharp_2d(const std::string &file_text, int sharp);
-const char *sharp_2d_word(int sharp);  // "soft", "sharp", "sharpest"
-// the same for the 'widescreen' line (the quick menu's picture shape: 1 is 16:9 (on), 0 is 4:3 (off), 2 ultrawide)
-std::string with_widescreen(const std::string &file_text, int shape);
-// the same for the 'motion_blur' line (the quick menu's motion blur: on or off)
-std::string with_motion_blur(const std::string &file_text, bool on);
-// the same for the 'free_camera' line (the quick menu's free camera: on or off)
-std::string with_free_camera(const std::string &file_text, bool on);
-// the same for the 'texture_pack' line (the quick menu's texture pack: on or off)
-std::string with_texture_pack(const std::string &file_text, bool on);
-// the same for the 'voices' line (the quick menu's voices), and a language's name as that line has it ("Japanese": japanese)
-std::string with_voices(const std::string &file_text, const std::string &name);
-std::string voices_word(const std::string &name);
-// the same for the 'stick_deadzone', 'show_fps' and 'vsync' lines
-std::string with_stick_deadzone(const std::string &file_text, int percent);
-std::string with_fps_counter(const std::string &file_text, int counter);
-std::string with_vsync(const std::string &file_text, int vsync);
-const char *fps_counter_word(int counter);  // "off", "on", "graph"
-const char *vsync_word(int vsync);          // "fast", "on", "off"
-// the 'hdr', 'hdr_paper_white' and 'hdr_peak' lines
-std::string with_hdr(const std::string &file_text, bool on);
-std::string with_hdr_paper(const std::string &file_text, int nits);  // 0 writes "windows"
-std::string with_hdr_peak(const std::string &file_text, int nits);   // 0 writes "off"
-// the 'button_prompts' line
-std::string with_button_prompts(const std::string &file_text, int prompts);
+const char *sharp_2d_word(int sharp);        // "soft", "sharp", "sharpest"
+const char *fps_counter_word(int counter);   // "off", "on", "graph"
+const char *vsync_word(int vsync);           // "fast", "on", "off"
 const char *button_prompts_word(int prompts);  // "auto", "original", "playstation", "xbox", "switch"
+std::string voices_word(const std::string &name);  // a language's name as keys.ini has it ("Japanese": japanese)
+// keys.ini text with a setting's line set to `value` (other lines, comments included, untouched; the line is added at the end when missing)
+std::string with_setting(const std::string &file_text, const std::string &key, const std::string &value);
 
 const char *action_name(int action);  // the word used in keys.ini
 
-// The quick menu's "Change keys" page (docs/keys.md): one line for every button of the controller and for roll and rage, in the order of
+// The quick menu's "Keyboard keys" page (docs/keys.md): one line for every button of the controller and for roll and rage, in the order of
 // keys.ini (the actions 0 to kChangeableCount - 1; help and menu are left to the file).
 constexpr int kChangeableCount = Rage + 1;
 const char *action_label(int action);                      // "Square", "Left stick Up", "Rage (L3 + R3)"
@@ -104,8 +78,9 @@ std::string with_inputs(const std::string &file_text, int action, const std::vec
 // `action` had. Returns false and a reason in `message` when the input belongs to the program. Otherwise `message` says what happened and
 // `changed` holds every action whose keys are different now (the one asked for first).
 bool assign_input(Config &config, int action, int input, std::vector<int> &changed, std::string &message);
-// The keys of the controller's buttons, roll and rage back to the defaults (the mouse and picture lines are not touched). `changed` as above.
-void restore_default_inputs(Config &config, std::vector<int> &changed);
+// The keys of one button, or with action -1 of all of them, roll and rage too, back to the defaults (the mouse and picture lines are not
+// touched). A key goes from the button that has it now to the one whose default it is. `changed` as above.
+void restore_default_inputs(Config &config, int action, std::vector<int> &changed);
 Config defaults();
 
 // Reads the text of a key file on top of `config` (which starts as defaults()). Every problem becomes a line in `problems`; the
@@ -115,6 +90,7 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
 std::string input_name(int input);              // "Left Shift", "Left Mouse"
 std::string default_file_text();                // keys.ini as written on the first start
 std::string card_text(const Config &config);    // the lines of the key card
+const char *reserved_for(int input);            // "the quick menu" for F1; "" for a key that is not the program's own
 // the program's own keys cannot be given to the game: F1, F2, F5, F8, F9, F11
 bool is_reserved(int input);
 

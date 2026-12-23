@@ -613,7 +613,7 @@ void save() {
         [[fallthrough]];
     case Serialized::failed:
         g_tries[0] = 0;
-        notice(4, "Could not save (F5): " + why);
+        notice(4, "Could not save: " + why);
         return;
     case Serialized::done: break;
     }
@@ -626,13 +626,13 @@ void save() {
     worker().post([file, bytes = std::move(w.out), card = std::move(card), has_card]() {
         std::string why;
         if (!write_whole(file, bytes.data(), bytes.size(), why)) {
-            notice(4, "Could not save (F5): " + why);
+            notice(4, "Could not save: " + why);
             return;
         }
         if (has_card && !write_whole(with_suffix(file, ".ps2"), card.data(), card.size(), why)) std::fprintf(stderr, "[keys] the card copy was not written: %s\n", why.c_str());
         prune();
         std::fprintf(stderr, "[state] quick save %s (%s)\n", os::utf8(file).c_str(), megabytes(bytes.size()).c_str());
-        notice(1, "Saved (F5)");
+        notice(1, "Quick save: done");
     });
 }
 
@@ -674,7 +674,7 @@ void load() {
     record_for_state(file, CardAt::own);  // a new recording from this state; the card is the one in use now, not the copy beside the state
     std::fprintf(stderr, "[state] quick load %s (frame %llu)\n", os::utf8(file).c_str(), static_cast<unsigned long long>(g_frames));
     const std::string note = card_note(file);
-    notice(2, note.empty() ? "Loaded (F8)" : "Loaded (F8) - " + note);
+    notice(2, note.empty() ? "Quick load: done" : "Quick load: done - " + note);
 }
 
 // ---- the picture of a report ----

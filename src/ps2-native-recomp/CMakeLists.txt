@@ -915,5 +915,8 @@ if(PS2_GENERATED)
         add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp host/stretch.cpp)
         target_include_directories(ps2padtest PRIVATE runtime/src)
         target_link_libraries(ps2padtest PRIVATE ps2runtime SDL2::SDL2)
+        # the quick menu's rules, words, sizes and pictures, no game or window needed: ninja ps2menutest
+        add_executable(ps2menutest EXCLUDE_FROM_ALL tests/quickmenu.cpp host/quickmenu.cpp host/keymap.cpp)
+        target_link_libraries(ps2menutest PRIVATE ps2runtime SDL2::SDL2)
     endif()
 endif()

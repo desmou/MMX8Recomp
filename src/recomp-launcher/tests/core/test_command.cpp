@@ -107,7 +107,7 @@ int main() {
             for (bool mod : {false, true}) {  // (the disc itself, and a mod in its own folder with its own card)
                 auto values = standard;
                 for (size_t i = 0; i < table.size(); ++i)
-                    if (table[i].name == "window") values.value[i] = fullscreen ? "1" : "0";
+                    if (table[i].name == "window") values.value[i] = fullscreen ? "fullscreen" : "windowed";
                 const fs::path data = mod ? user / "A Mod" : user;
                 const std::string card = mod ? "a_mod.ps2" : profile::memory_card;
                 core::Context c;

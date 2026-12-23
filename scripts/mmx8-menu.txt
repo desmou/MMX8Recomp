@@ -1,0 +1,4 @@
+# The settings only some games have, as Mega Man X8 shows them in the quick menu (F1): the line's name in keys.ini, the
+# setting's name, then its choices. Copied to the game folder as menu.txt. What it does not name (Motion blur, Free
+# camera) does nothing in this game and is left out of the menu.
+texture_pack | Texture pack | off = Off | on = On

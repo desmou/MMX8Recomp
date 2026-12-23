@@ -25,7 +25,7 @@
     "game": "The game saves to a {system} memory card file. F5 makes a quick save of the whole game and F8 loads it.",
     "during_play": "During play:  F1 quick menu  ·  F2 next scaling filter  ·  F5 quick save  ·  F8 quick load\nF9 problem report  ·  F11 or Alt+Enter full screen",
     "controls": "A controller works as soon as it is plugged in. Edit keys opens keys.ini, where each button of the game's controller has its keys and mouse buttons.",
-    "controls_unlocked": "Or during play: F1, then Keys.",
+    "controls_unlocked": "Or during play: F1, then Controls.",
     "graphics_note": "During play, F1 opens the quick menu with the same settings.",
     "build": "Rebuild game compiles the vector programs recorded while you played into the game, which makes those scenes run faster.",
     "build_button": "Rebuild game"
@@ -664,24 +664,29 @@
       "label": "Window mode",
       "page": "display",
       "slot": 0,
-      "store": "launcher",
-      "key": "Fullscreen",
+      "store": "keys",
+      "key": "window",
+      "moved_from": "fullscreen",
+      "moved_values": {
+        "0": "windowed",
+        "1": "fullscreen"
+      },
       "play_kept": false,
       "choices": [
         {
           "label": "Windowed",
-          "value": "0",
+          "value": "windowed",
           "args": "--window",
           "play": "--windowed"
         },
         {
           "label": "Fullscreen",
-          "value": "1",
+          "value": "fullscreen",
           "args": "--fullscreen",
           "play": "--fullscreen"
         }
       ],
-      "default": "0"
+      "default": "windowed"
     }
   ],
   "game_settings": {

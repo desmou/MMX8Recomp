@@ -332,10 +332,16 @@ std::string without_ini(std::string_view text, std::string_view key) {
     return out;
 }
 
+bool moves_to_keys(std::span<const Setting> settings, std::string_view launcher_text) {
+    return std::any_of(settings.begin(), settings.end(), [&](const Setting& s) {
+        return s.store == Store::Keys && !s.moved_from.empty() && !ini_value(launcher_text, s.moved_from).empty();
+    });
+}
+
 bool move_settings(std::span<const Setting> settings, Texts& texts) {
     bool changed = false;
     for (const auto& s : settings) {
-        if (s.store != Store::File) continue;
+        if (s.store == Store::Launcher) continue;
         if (!s.moved_from.empty()) {
             auto& launcher = texts["launcher"];
             const auto old = ini_value(launcher, s.moved_from);
@@ -357,7 +363,10 @@ bool move_settings(std::span<const Setting> settings, Texts& texts) {
                     pair = bar == std::string_view::npos ? std::string_view{} : pair.substr(bar + 1);
                 }
                 const int c = choice_of(s, value);
-                if (c >= 0 && !file_get(s.file, text_of(texts, s.file), s.key))
+                if (s.store == Store::Keys) {
+                    if (c >= 0 && line_value(text_of(texts, "keys"), squash(s.key)).empty())
+                        texts["keys"] = with_line(texts["keys"], squash(s.key), std::string(s.key) + " = " + std::string(s.choices[c].value));
+                } else if (c >= 0 && !file_get(s.file, text_of(texts, s.file), s.key))
                     texts[std::string(s.file)] = file_set(s.file, texts[std::string(s.file)], s.key, literal_of(s, s.choices[c].value));
                 launcher = without_ini(launcher, s.moved_from);
                 changed = true;

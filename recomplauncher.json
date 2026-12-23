@@ -30,8 +30,8 @@
     "label": "Download build tools and build the game from your disc",
     "keeps_copy": true,
     "done": [
-      "{data}/Installations/620cf7460937e3bf/SLUS-20960/ready",
-      "{data}/Installations/620cf7460937e3bf/SLUS-20960/games/mmx8/disc.iso"
+      "{data}/Installations/6ae6425000556bdb/SLUS-20960/ready",
+      "{data}/Installations/6ae6425000556bdb/SLUS-20960/games/mmx8/disc.iso"
     ]
   },
   "saves": ["{data}/Memory Cards/mmx8.ps2", "{data}/keys.ini"],
@@ -42,6 +42,23 @@
   },
   "settings": [
     {
+      "id": "stick_deadzone",
+      "label": "Stick dead zone",
+      "group": "Controls",
+      "help": "How much of a controller stick's push counts as no push, for a stick that drifts.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "The game's own", "args": ["--stick-deadzone=0"]},
+        {"label": "5%", "args": ["--stick-deadzone=5"]},
+        {"label": "10%", "args": ["--stick-deadzone=10"]},
+        {"label": "15%", "args": ["--stick-deadzone=15"]},
+        {"label": "20%", "args": ["--stick-deadzone=20"]},
+        {"label": "25%", "args": ["--stick-deadzone=25"]},
+        {"label": "30%", "args": ["--stick-deadzone=30"]}
+      ]
+    },
+    {
       "id": "window",
       "label": "Window mode",
       "group": "Display",
@@ -51,34 +68,6 @@
         {"label": "Automatic", "args": []},
         {"label": "Windowed", "args": ["--windowed"]},
         {"label": "Fullscreen", "args": ["--fullscreen"]}
-      ]
-    },
-    {
-      "id": "aspect",
-      "label": "Aspect ratio",
-      "group": "Display",
-      "help": "Widescreen shows more of each stage at the sides. The status bar, text and menus keep their shape in the middle; films and menu screens stay 4:3. F1 switches it during play.",
-      "in": "args",
-      "choices": [
-        {"label": "In-game setting", "args": []},
-        {"label": "Original (4:3)", "args": ["--aspect=4:3"]},
-        {"label": "Widescreen (16:9)", "args": ["--aspect=16:9"]}
-      ]
-    },
-    {
-      "id": "scale",
-      "label": "Internal resolution",
-      "group": "Display",
-      "help": "How many times the console's own resolution the game is drawn at. 5× fills a 4K screen.",
-      "in": "args",
-      "choices": [
-        {"label": "In-game setting", "args": []},
-        {"label": "1× (original)", "args": ["--scale=1"]},
-        {"label": "2× (720p)", "args": ["--scale=2"]},
-        {"label": "3× (1080p)", "args": ["--scale=3"]},
-        {"label": "4× (1440p)", "args": ["--scale=4"]},
-        {"label": "5× (4K)", "args": ["--scale=5"]},
-        {"label": "6×", "args": ["--scale=6"]}
       ]
     },
     {
@@ -96,6 +85,18 @@
       ]
     },
     {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "group": "Display",
+      "help": "Widescreen shows more of each stage at the sides. The status bar, text and menus keep their shape in the middle; films and menu screens stay 4:3. F1 switches it during play.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Original (4:3)", "args": ["--aspect=4:3"]},
+        {"label": "Widescreen (16:9)", "args": ["--aspect=16:9"]}
+      ]
+    },
+    {
       "id": "vsync",
       "label": "VSync",
       "group": "Display",
@@ -103,81 +104,27 @@
       "in": "args",
       "choices": [
         {"label": "In-game setting", "args": []},
-        {"label": "Fast", "args": ["--vsync=fast"]},
-        {"label": "On", "args": ["--vsync=on"]},
-        {"label": "Off", "args": ["--vsync=off"]}
-      ]
-    },
-    {
-      "id": "look",
-      "label": "Scaling filter",
-      "group": "Picture",
-      "help": "How the picture is enlarged to the window. F2 steps through the looks during play.",
-      "in": "args",
-      "choices": [
-        {"label": "In-game setting", "args": []},
-        {"label": "Sharp + smooth edges", "args": ["--look=sharp_edges"]},
-        {"label": "Sharp", "args": ["--look=sharp"]},
-        {"label": "Crisp", "args": ["--look=crisp"]},
-        {"label": "Crisp + smooth edges", "args": ["--look=crisp_edges"]},
-        {"label": "Soft", "args": ["--look=soft"]},
-        {"label": "Soft + smooth edges", "args": ["--look=soft_edges"]}
-      ]
-    },
-    {
-      "id": "sharp_2d",
-      "label": "Text and menus",
-      "group": "Picture",
-      "help": "How text, icons and menus are drawn when the resolution is above 1×.",
-      "in": "args",
-      "choices": [
-        {"label": "In-game setting", "args": []},
-        {"label": "Soft", "args": ["--sharp-2d=soft"]},
-        {"label": "Sharp", "args": ["--sharp-2d=sharp"]},
-        {"label": "Sharpest", "args": ["--sharp-2d=sharpest"]}
-      ]
-    },
-    {
-      "id": "texture_pack",
-      "label": "Texture pack",
-      "group": "Picture",
-      "help": "On, the default, draws a texture pack made for PCSX2 in place of the game's textures. Put the pack in a folder named textures beside keys.ini, in the game's data folder. Without one, nothing changes. F1 switches it during play.",
-      "in": "args",
-      "choices": [
-        {"label": "In-game setting", "args": []},
-        {"label": "Off", "args": ["--texture-pack=off"]},
-        {"label": "On", "args": ["--texture-pack=on"]}
-      ]
-    },
-    {
-      "id": "fps_counter",
-      "label": "FPS counter",
-      "group": "Picture",
-      "help": "Shows the rate of the pictures on the screen and of the game's own frames in the top left corner, with a graph of frame times if chosen.",
-      "in": "args",
-      "choices": [
-        {"label": "In-game setting", "args": []},
-        {"label": "Off", "args": ["--fps-counter=off"]},
-        {"label": "Frame rates", "args": ["--fps-counter=on"]},
-        {"label": "Rates and frame times", "args": ["--fps-counter=graph"]}
+        {"label": "Fast (no tearing, no waiting)", "args": ["--vsync=fast"]},
+        {"label": "On (waits for the screen)", "args": ["--vsync=on"]},
+        {"label": "Off (tearing allowed)", "args": ["--vsync=off"]}
       ]
     },
     {
       "id": "hdr",
       "label": "HDR",
-      "group": "Picture",
+      "group": "Display",
       "help": "Shows the game on an HDR screen with brighter highlights. Needs Use HDR turned on for the screen in Windows' display settings, and Direct3D 12.",
       "in": "args",
       "choices": [
         {"label": "In-game setting", "args": []},
         {"label": "Off", "args": ["--hdr=off"]},
-        {"label": "On", "args": ["--hdr=on"]}
+        {"label": "On (needs Windows' Use HDR)", "args": ["--hdr=on"]}
       ]
     },
     {
       "id": "hdr_paper_white",
       "label": "HDR paper white",
-      "group": "Picture",
+      "group": "Display",
       "help": "How bright ordinary white is in HDR. Windows' SDR brightness matches the rest of the desktop.",
       "in": "args",
       "choices": [
@@ -197,7 +144,7 @@
     {
       "id": "hdr_peak",
       "label": "HDR highlights",
-      "group": "Picture",
+      "group": "Display",
       "help": "How bright the brightest parts of the picture may become in HDR, up to the screen's own peak.",
       "in": "args",
       "choices": [
@@ -209,6 +156,63 @@
         {"label": "Up to 1000 nits", "args": ["--hdr-peak=1000"]},
         {"label": "Up to 1500 nits", "args": ["--hdr-peak=1500"]},
         {"label": "Up to 2000 nits", "args": ["--hdr-peak=2000"]}
+      ]
+    },
+    {
+      "id": "scale",
+      "label": "Internal resolution",
+      "group": "Graphics",
+      "help": "How many times the console's own resolution the game is drawn at. 5× fills a 4K screen.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Original (1×)", "args": ["--scale=1"]},
+        {"label": "2× (720p)", "args": ["--scale=2"]},
+        {"label": "3× (1080p)", "args": ["--scale=3"]},
+        {"label": "4× (1440p)", "args": ["--scale=4"]},
+        {"label": "5× (4K)", "args": ["--scale=5"]},
+        {"label": "6×", "args": ["--scale=6"]}
+      ]
+    },
+    {
+      "id": "look",
+      "label": "Scaling filter",
+      "group": "Graphics",
+      "help": "How the picture is enlarged to the window. F2 goes to the next one during play.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Sharp + smooth edges", "args": ["--look=sharp_edges"]},
+        {"label": "Sharp", "args": ["--look=sharp"]},
+        {"label": "Crisp", "args": ["--look=crisp"]},
+        {"label": "Crisp + smooth edges", "args": ["--look=crisp_edges"]},
+        {"label": "Soft", "args": ["--look=soft"]},
+        {"label": "Soft + smooth edges", "args": ["--look=soft_edges"]}
+      ]
+    },
+    {
+      "id": "sharp_2d",
+      "label": "Text and menus",
+      "group": "Graphics",
+      "help": "How text, icons and menus are drawn when the resolution is above 1×.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Soft", "args": ["--sharp-2d=soft"]},
+        {"label": "Sharp", "args": ["--sharp-2d=sharp"]},
+        {"label": "Sharpest", "args": ["--sharp-2d=sharpest"]}
+      ]
+    },
+    {
+      "id": "texture_pack",
+      "label": "Texture pack",
+      "group": "Graphics",
+      "help": "On, the default, draws a texture pack made for PCSX2 in place of the game's textures. Put the pack in a folder named textures beside keys.ini, in the game's data folder. Without one, nothing changes. F1 switches it during play.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Off", "args": ["--texture-pack=off"]},
+        {"label": "On", "args": ["--texture-pack=on"]}
       ]
     },
     {
@@ -224,35 +228,31 @@
       ]
     },
     {
+      "id": "fps_counter",
+      "label": "FPS counter",
+      "group": "Interface",
+      "help": "Shows the rate of the pictures on the screen and of the game's own frames in the top left corner, with a graph of frame times if chosen.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Off", "args": ["--fps-counter=off"]},
+        {"label": "Frame rates", "args": ["--fps-counter=on"]},
+        {"label": "Rates and frame times", "args": ["--fps-counter=graph"]}
+      ]
+    },
+    {
       "id": "button_prompts",
       "label": "Button prompts",
-      "group": "Controls",
+      "group": "Interface",
       "help": "The button icons the game shows. Automatic matches the controller plugged in: PlayStation, Xbox or Nintendo Switch.",
       "in": "args",
       "choices": [
         {"label": "In-game setting", "args": []},
-        {"label": "Automatic", "args": ["--button-prompts=auto"]},
+        {"label": "Automatic (as your controller)", "args": ["--button-prompts=auto"]},
         {"label": "The game's own", "args": ["--button-prompts=original"]},
         {"label": "PlayStation", "args": ["--button-prompts=playstation"]},
         {"label": "Xbox", "args": ["--button-prompts=xbox"]},
         {"label": "Nintendo Switch", "args": ["--button-prompts=switch"]}
-      ]
-    },
-    {
-      "id": "stick_deadzone",
-      "label": "Stick dead zone",
-      "group": "Controls",
-      "help": "How much of a controller stick's push counts as no push, for a stick that drifts.",
-      "in": "args",
-      "choices": [
-        {"label": "In-game setting", "args": []},
-        {"label": "The game's own", "args": ["--stick-deadzone=0"]},
-        {"label": "5%", "args": ["--stick-deadzone=5"]},
-        {"label": "10%", "args": ["--stick-deadzone=10"]},
-        {"label": "15%", "args": ["--stick-deadzone=15"]},
-        {"label": "20%", "args": ["--stick-deadzone=20"]},
-        {"label": "25%", "args": ["--stick-deadzone=25"]},
-        {"label": "30%", "args": ["--stick-deadzone=30"]}
       ]
     }
   ],
