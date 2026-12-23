@@ -124,7 +124,7 @@ int usage() {
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n] [--frame-at n]...\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
                  "              [--save-state frame:file]... [--load-state file|newest] [--quick-dir dir] [--widescreen] [--ultrawide] [--screen-aspect w:h]\n"
-                 "              [--no-motion-blur] [--free-camera] [--no-free-camera] [--patches file]\n"
+                 "              [--no-motion-blur] [--no-texture-pack] [--free-camera] [--no-free-camera] [--patches file]\n"
                  "              [--record file] [--no-record] [--replay file [--replay-continue]] [--rtc seconds] [--game-dir dir]\n");
     return 2;
 }
@@ -881,6 +881,7 @@ int main(int argc, char **argv) {
             if (ratio > 0.5 && ratio < 10.0) ps2::g_options.screen_aspect = static_cast<float>(ratio);
         }
         else if (a == "--no-motion-blur") ps2::g_options.motion_blur = false;
+        else if (a == "--no-texture-pack") ps2::g_options.texture_pack = false;
         else if (a == "--free-camera") ps2::g_options.free_camera = true;
         else if (a == "--no-free-camera") ps2::g_options.free_camera = false, ps2::g_options.free_camera_off = true;
         else if (a == "--language" && i + 1 < argc) {

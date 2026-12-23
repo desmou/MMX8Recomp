@@ -20,6 +20,7 @@ enum class Command {
     aspect,        // the aspect ratio, 4:3, 16:9 or ultrawide (switched while the game runs)
     motion_blur,   // motion blur on or off (switched while the game runs)
     free_camera,   // the right stick's free camera on or off
+    texture_pack,  // the pictures of the textures folder on or off (switched while the game runs)
     vsync,         // how pictures wait for the screen: fast, on, off
     counter,       // the frame counter on the screen: off, on, with a graph
     deadzone,      // the controller sticks' dead zone
@@ -41,6 +42,8 @@ struct Values {
     bool ultrawide = false;   // ... ultrawide: the window's own shape, up to 32:9
     bool motion_blur = true;  // a game's own blur, and fields blended with the one before
     bool free_camera = true;  // the right stick turns the game's camera (where its build hooks it)
+    bool texture_pack = true;  // the pictures of the textures folder in place of the game's textures
+    int texture_files = 0;     // how many of them were found when the game started
     int vsync = 0;            // 0 fast, 1 on, 2 off
     int counter = 0;          // 0 off, 1 the rates, 2 the rates and a graph
     int deadzone = 0;         // percent

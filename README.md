@@ -43,6 +43,7 @@ Data/
   keys.ini                 Keys and graphics settings
   launcher.ini             The launcher's window setting
   states/                  Quick saves
+  textures/                A texture pack, if you add one
   logs/                    The launcher's and the game's logs
 ```
 
@@ -121,6 +122,7 @@ Choose the settings in the launcher's **Display**, **Graphics** and **Interface*
 - **Internal resolution** draws the game at 1 to 6 times the console's own resolution. 3× fills a 1080p screen, 4× a 1440p screen and 5× a 4K screen. The launcher picks the step that fills your screen the first time.
 - **Scaling filter** chooses how the picture is enlarged to the window: sharp, crisp or soft, each with or without smoothed edges. **F2** switches to the next filter during play, going round all six.
 - **Text and menus** sets how sharply the 2D parts are drawn above 1×.
+- **Texture pack** draws a texture pack made for PCSX2 in place of the game's textures. See [Texture packs](#texture-packs) below. **F1** switches it during play.
 
 **Interface**: what is drawn over the picture.
 
@@ -139,6 +141,21 @@ Widescreen is off when you first install. With it on, the game's 3D view is wide
 - Testing covered the opening, the title screen, the menus, the first stages, conversations, bosses and their introductions, the weapon get screen, the timed Troia Base stage and a ride armor. Later stages and the ending have not been checked in widescreen. If a scene looks wrong, switch **Picture shape** back to 4:3 and please report the stage and what you saw.
 
 The widened view comes from nemesis2000's widescreen patch in PCSX2's community collection, built into the game as three instructions that switch on and off (`scripts/mmx8-widescreen.txt`).
+
+### Texture packs
+
+The game can draw the pictures of a texture pack made for PCSX2, for the USA version (`SLUS-20960`), in place of its own textures. No pack comes with the game.
+
+1. Make a folder named `textures` in the player data folder, beside `keys.ini`. **Gameplay → Open saves folder** opens that folder.
+2. Put the pack's files in it as they are, `.dds` or `.png`, with their folders and names unchanged.
+3. Start the game. The folder is read each time the game starts.
+
+**Texture pack** is on by default, and without a pack nothing changes. Turn it off to compare the pictures during play.
+
+- Pictures are kept at up to 4 times the size of the game's textures, in up to 512 MB of graphics memory. Larger ones are reduced as they load.
+- A picture loads when its texture is first drawn, so the game's own texture can show for a moment.
+- A pack asks more of the graphics card, most of all at a high internal resolution. If the picture cannot keep up, lower **Internal resolution**.
+- Testing covered part of one pack in the jungle stage, on one PC with an Nvidia card.
 
 ### HDR
 

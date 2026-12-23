@@ -78,6 +78,10 @@ struct Options {
     std::atomic<int> button_prompts{0};
     // the kind of controller in port 1, for the automatic prompts (window.cpp): 0 none or another kind, else as above (2, 3, 4)
     std::atomic<int> pad_family{0};
+    // Texture pack (gs/gpu/pack.inc, read at every picture): the pictures of a pack made for PCSX2, in the folder "textures" beside keys.ini,
+    // in place of the game's textures. texture_pack_files is written by gpu.cpp for the quick menu: how many pictures the folder holds.
+    std::atomic<bool> texture_pack{true};
+    std::atomic<int> texture_pack_files{0};
     unsigned language = 0;  // --language: the console's language the game reads (1 English ... 7 Portuguese); 0 leaves PS2_LANGUAGE in charge
     bool rate_forced = false;
     std::uint64_t max_frames = 0;

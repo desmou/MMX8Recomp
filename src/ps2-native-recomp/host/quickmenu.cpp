@@ -107,14 +107,14 @@ constexpr const char *kFont[95] = {
     "..... ..... .#... #.#.# ...#. ..... ..... .....",  // ~
 };
 
-constexpr int kEntries = 22;
+constexpr int kEntries = 23;
 constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,       Command::load,     Command::look,        Command::scale,
                                          Command::fps,      Command::vsync,      Command::counter,  Command::hdr,         Command::hdr_paper,
-                                         Command::hdr_peak, Command::aspect,     Command::motion_blur, Command::sharp_2d, Command::overscan,
+                                         Command::hdr_peak, Command::aspect,     Command::motion_blur, Command::sharp_2d, Command::texture_pack, Command::overscan,
                                          Command::fullscreen, Command::deadzone, Command::buttons,  Command::free_camera, Command::keys,
                                          Command::change_keys, Command::quit};
 // the program's key for the same thing, shown dim at the right end of the entry
-constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "", "", "", "", "", "", "", "", "F11", "", "", "", "", "", ""};
+constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "", "", "", "", "", "", "", "", "", "F11", "", "", "", "", "", ""};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
 constexpr int kKeysPageChars = 58;
 
@@ -161,6 +161,9 @@ std::string entry_text(int i, const Values &v, bool quit_armed) {
         return std::string("Aspect ratio:  < ") + (!v.widescreen ? "original (4:3)" : v.ultrawide ? "ultrawide (fills the window)" : "widescreen (16:9)") + " >";
     case Command::motion_blur: return std::string("Motion blur:  < ") + (v.motion_blur ? "on (the game's)" : "off (sharp motion)") + " >";
     case Command::free_camera: return std::string("Free camera (experimental):  < ") + (v.free_camera ? "on (right stick)" : "off (the game's)") + " >";
+    case Command::texture_pack:
+        if (!v.texture_pack) return "Texture pack:  < off >";
+        return std::string("Texture pack:  < on >") + (v.texture_files > 0 ? "" : "  nothing in the textures folder");
     case Command::vsync: {
         static const char *const kNames[] = {"fast (no tearing, no wait)", "on (waits for the screen)", "off (tearing allowed)"};
         return std::string("VSync:  < ") + kNames[v.vsync >= 0 && v.vsync <= 2 ? v.vsync : 0] + " >";
@@ -281,7 +284,7 @@ Command Menu::choose() {
 Command Menu::side() const {
     if (page_ == Page::keys) return Command::none;
     const Command c = kCommands[selected_];
-    return c == Command::look || c == Command::scale || c == Command::fps || c == Command::aspect || c == Command::motion_blur || c == Command::free_camera || c == Command::sharp_2d || c == Command::overscan ||
+    return c == Command::look || c == Command::scale || c == Command::fps || c == Command::aspect || c == Command::motion_blur || c == Command::free_camera || c == Command::texture_pack || c == Command::sharp_2d || c == Command::overscan ||
                    c == Command::fullscreen || c == Command::vsync || c == Command::counter || c == Command::deadzone || c == Command::hdr ||
                    c == Command::hdr_paper || c == Command::hdr_peak || c == Command::buttons
                ? c

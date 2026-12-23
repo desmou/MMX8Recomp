@@ -202,6 +202,7 @@ std::string with_widescreen(const std::string &file_text, int shape) {
 }
 std::string with_motion_blur(const std::string &file_text, bool on) { return with_line(file_text, "motionblur", std::string("motion_blur = ") + (on ? "on" : "off")); }
 std::string with_free_camera(const std::string &file_text, bool on) { return with_line(file_text, "freecamera", std::string("free_camera = ") + (on ? "on" : "off")); }
+std::string with_texture_pack(const std::string &file_text, bool on) { return with_line(file_text, "texturepack", std::string("texture_pack = ") + (on ? "on" : "off")); }
 std::string with_sharp_2d(const std::string &file_text, int sharp) { return with_line(file_text, "sharp2d", std::string("sharp_2d = ") + sharp_2d_word(sharp)); }
 
 bool is_reserved(int input) {
@@ -347,6 +348,13 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             if (v == "on" || v == "1" || v == "yes") config.free_camera = 1;
             else if (v == "off" || v == "0" || v == "no") config.free_camera = 0;
             else bad("free_camera is on or off, ignored");
+            continue;
+        }
+        if (name == "texturepack") {
+            const std::string v = squash(value);
+            if (v == "on" || v == "1" || v == "yes") config.texture_pack = 1;
+            else if (v == "off" || v == "0" || v == "no") config.texture_pack = 0;
+            else bad("texture_pack is on or off, ignored");
             continue;
         }
         if (name == "stickdeadzone") {
@@ -530,6 +538,11 @@ std::string default_file_text() {
         "# the game's moves follow it where the build says how (R3 puts the game's camera back); off keeps the game's own camera and\n"
         "# right stick. The quick menu (F1) switches it while you play and writes it here. --no-free-camera wins over on.\n"
         "# free_camera = off\n"
+        "\n# Texture pack: on (the default) draws the pictures of the folder named textures, beside this file, in place of the game's\n"
+        "# textures: a pack made for PCSX2 (.dds or .png files under their PCSX2 names, also in folders inside it). The folder is read\n"
+        "# when the game starts; without one nothing changes. off keeps the game's own textures. The quick menu (F1) switches it while\n"
+        "# you play and writes it here. --no-texture-pack wins over on.\n"
+        "# texture_pack = on\n"
         "\n# How pictures wait for the screen. fast: the newest picture at each refresh, with no tearing and no waiting (the default).\n"
         "# on: every picture waits for a refresh (the steadiest motion, a little more delay). off: each picture at once (the least\n"
         "# delay, and a tear line can show). The quick menu (F1) switches it while you play and writes it here.\n"

@@ -2,6 +2,7 @@
 #include "hwdraw.hpp"
 #include "overlay.hpp"
 #include "screen_hdr.hpp"
+#include "texpack.hpp"
 #include "setup.hpp"
 #include "tiles.hpp"
 #include "../framegen.hpp"
@@ -29,6 +30,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -68,7 +70,7 @@ constexpr std::uint32_t kPrimWords = 28;
 static_assert(kPrimWords == tiles::kPrimWords, "the tile lists (tiles.cpp) read the shape records");
 // word 1 of a shape: its kind (0 triangle, 1 sprite, 2 line, 3 point) in the low byte, and kUpscaledSource when its texture is an
 // upscaled picture the GS drew (gs.wgsl reads both)
-constexpr std::uint32_t kKindMask = 0xFFu, kUpscaledSource = 0x100u;
+constexpr std::uint32_t kKindMask = 0xFFu, kUpscaledSource = 0x100u, kWhole = 0x200u;  // kWhole: a 2D piece that reads a texture pack's picture (lay_whole in pack.inc)
 static_assert(kKindMask == tiles::kKindMask, "the tile lists (tiles.cpp) read the shape records");
 constexpr std::uint32_t kSetupWords = 40;  // 25 fields, then the texture, frame and depth formats as the shader needs them (fmt_words)
 constexpr std::uint32_t kMipWords = 8;     // the mipmap words of a setup, in a table beside the setups (Batch::mips, make_mip)
@@ -120,6 +122,7 @@ std::uint32_t g_picture_epoch = 0;  // counts what changes the picture without t
 bool g_have_previous = false;
 std::uint32_t g_scale = 1, g_copy_words = 1u << 20, g_field_words = 1u << 19;
 std::uint32_t g_sharp_2d = 1;
+bool g_has_pack = false;    // there is a texture pack (pack.inc): the draw program is built with HAS_PACK
 bool g_scale_edges = true;  // PS2_SCALE_EDGES=0: upscaled 2D pieces drawn as triangles may read past their texels (EDGE_CLAMP in gs.wgsl)
 
 std::uint32_t field_base(std::uint32_t field) { return g_copy_words + (field & 1u) * g_field_words; }
@@ -1406,7 +1409,12 @@ void kept_drop(std::uint32_t i) {
     g_kept_free.push_back(i);
 }
 
+namespace pack {
+void forget();
+}
+
 void dec_reset() {
+    pack::forget();
     g_kept.clear();
     g_kept_free.clear();
     g_kept_index.clear();
@@ -1501,7 +1509,8 @@ std::unordered_set<std::uint64_t> g_dumped_tex_keys;
 std::vector<std::array<std::uint32_t, kClutEntries>> g_dump_clut;
 // The button prompts (buttons.cpp) read the game's icons from the same processor copy of the uploaded textures and palettes.
 bool g_icon_mirror = false;
-inline bool tex_mirror() { return g_tex_overrides_enabled || g_tex_dump_enabled || g_icon_mirror; }
+bool g_pack_mirror = false;  // and texture packs (pack.inc) name the textures from it
+inline bool tex_mirror() { return g_tex_overrides_enabled || g_tex_dump_enabled || g_icon_mirror || g_pack_mirror; }
 
 // Canonical Huffman table construction (Huff::build, decode_huff) and RFC 1951 block
 // decoding in inflate_rfc1951 are derived from Mark Adler's puff.c / puff.h
@@ -1652,7 +1661,8 @@ bool inflate_rfc1951(const std::uint8_t *src, std::size_t src_len, std::vector<s
     return true;
 }
 
-bool decode_png_rgba_ps2(const std::string &path, std::uint32_t &out_w, std::uint32_t &out_h, std::vector<std::uint32_t> &out_words) {
+// `scale_alpha`: 255 in the file becomes the console's opaque 128; without it alpha stays as it is (texture packs hold the console's own).
+bool decode_png_rgba_ps2(const std::string &path, std::uint32_t &out_w, std::uint32_t &out_h, std::vector<std::uint32_t> &out_words, bool scale_alpha = true) {
     std::ifstream f(os::path(path), std::ios::binary | std::ios::ate);
     if (!f) return false;
     const auto sz = f.tellg();
@@ -1746,7 +1756,7 @@ bool decode_png_rgba_ps2(const std::string &path, std::uint32_t &out_w, std::uin
         } else {
             r = g = b = recon[i];
         }
-        const std::uint32_t ps2_a = (static_cast<std::uint32_t>(a) * 128u + 127u) / 255u;
+        const std::uint32_t ps2_a = scale_alpha ? (static_cast<std::uint32_t>(a) * 128u + 127u) / 255u : a;
         out_words[i] = static_cast<std::uint32_t>(r) | (static_cast<std::uint32_t>(g) << 8) |
                        (static_cast<std::uint32_t>(b) << 16) | (ps2_a << 24);
     }
@@ -2666,6 +2676,12 @@ std::uint32_t resolve_tex_override(const std::uint32_t *w, std::uint32_t base_w,
     return e.cached_dec;
 }
 
+WGPUBuffer make_buffer(std::uint64_t size, WGPUBufferUsage usage);
+void rebuild_group();
+void wait_until(const bool &flag);
+std::uint32_t mip_top_of(const std::uint32_t *mip);
+#include "pack.inc"
+
 struct Decode {
     // offset is the destination start in g_decoded for row v0; raster indexes with w[24] = offset - (v0 << tw).
     std::uint32_t setup, offset, words, v0, v1;
@@ -2767,6 +2783,7 @@ void plan_decodes(std::uint32_t prims) {
             }
         }
     }
+    pack::plan(b.setups.data(), setups, b.any_mip && b.mips.size() / kMipWords == setups ? b.mips.data() : nullptr, b.prims.data(), prims);
     if (!g_decode) return;
     const bool big = prims > kDecodePrims, cache = g_dec_on && !hw::enabled();
     if (!big && !(cache && g_dec_small)) return;  // a small batch decodes nothing, but may read what is kept
@@ -5468,14 +5485,16 @@ bool init(Mode m) {
     init_tex_overrides();
     const std::uint64_t icons_at = static_cast<std::uint64_t>(kCachedWords) + kDecodedWords + (g_tex_overrides_enabled ? kDecodedOverrideWords : 0);
     const std::uint64_t decoded_words = icons_at + buttons::kIconWords;
-    const WGPUBufferUsage decoded_usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
-    // the kept textures, then this submit's pictures (plus override space only when PS2_TEX_OVERRIDES is on), then the button prompts' pictures
+    const WGPUBufferUsage decoded_usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc;
+    // the kept textures, then this submit's pictures (plus override space only when PS2_TEX_OVERRIDES is on), then the button prompts' pictures;
+    // a texture pack's pictures come behind them while the pack is on (pack.inc makes the buffer anew for that)
     g_decoded = make_buffer(decoded_words * 4, decoded_usage);
     buttons::init(static_cast<std::uint32_t>(icons_at));
     if (const char *decode = std::getenv("PS2_DECODE")) g_decode = std::atoi(decode) != 0;
     if (const char *cache = std::getenv("PS2_DECODE_CACHE")) g_dec_on = std::atoi(cache) != 0, g_dec_small = std::atoi(cache) != 2;  // 0 off, 2 not for small batches
     g_dec_stat = !os::env("PS2_DECODE_CACHE_STAT").empty();
     dec_reset();
+    g_has_pack = pack::init(decoded_words);
     g_cache_copy.assign(kCacheWords, 0);
     g_readback = make_buffer(static_cast<std::uint64_t>(g_copy_words) * 4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
     if (g_timestamps) {
@@ -5570,6 +5589,7 @@ static bool compile_pipelines() {
     const bool has_tile = shader_text.empty() || shader_text.find("override TILE") != std::string::npos;
     const bool has_fma = shader_text.empty() || shader_text.find("override EXPLICIT_FMA") != std::string::npos;
     const bool has_mip = shader_text.empty() || shader_text.find("override HAS_MIP") != std::string::npos;
+    const bool has_pack = g_has_pack && (shader_text.empty() || shader_text.find("override HAS_PACK") != std::string::npos);  // else its default, false
     const bool has_sharp = shader_text.empty() || shader_text.find("override SHARP") != std::string::npos;
     const bool has_edges = shader_text.empty() || shader_text.find("override EDGE_CLAMP") != std::string::npos;
     const bool has_strips = shader_text.empty() || shader_text.find("override STRIPS") != std::string::npos;
@@ -5597,7 +5617,7 @@ static bool compile_pipelines() {
         cd.compute.module = module;
         cd.compute.entryPoint = view(kEntryPoints[entry]);
         // a shader loaded with PS2_GS_SHADER may lack the later constants; each is listed only when the shader declares it
-        WGPUConstantEntry constants[9];
+        WGPUConstantEntry constants[10];
         std::size_t count = 0;
         const auto set = [&](bool declared, const char *key, double value) {
             if (!declared) return;
@@ -5612,6 +5632,7 @@ static bool compile_pipelines() {
         set(has_sharp, "SHARP", static_cast<double>(sharp));
         set(has_edges, "EDGE_CLAMP", edges ? 1.0 : 0.0);
         set(has_mip, "HAS_MIP", mip ? 1.0 : 0.0);
+        set(has_pack, "HAS_PACK", 1.0);
         set(has_strips, "STRIPS", strips && !g_split ? 1.0 : 0.0);  // (the plain programs get false and TILE rows)
         set(has_split, "SPLIT", strips && g_split ? 1.0 : 0.0);       // the strip programs of split tiles (PS2_GPU_STRIPS=2)
         set(has_strips, "ROWS", strips ? 2.0 : static_cast<double>(tile));
@@ -6128,6 +6149,7 @@ void flush() {
     dec_stat_frame();
     poll_tex_overrides_frame();
     buttons::frame();
+    pack::frame();
     if (hwcache::g_on && hwcache::counting()) {
         if (hwcache::verify_on()) {
             static std::vector<std::uint8_t> memory(kMemorySize);
@@ -6430,6 +6452,7 @@ void stats() {
     tiles::report();
     stat::report();
     hwcache::report();
+    pack::report();
     std::fprintf(stderr, "[gpu] %llu submits, dispatches:", static_cast<unsigned long long>(g_submits));
     for (int i = 0; i < kPipelines; ++i) std::fprintf(stderr, " %s %llu", kEntryPoints[i], static_cast<unsigned long long>(g_dispatches[i]));
     std::fprintf(stderr, "\n");

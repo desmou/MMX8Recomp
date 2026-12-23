@@ -29,6 +29,12 @@ override EXPLICIT_FMA: bool = false;
 // the host builds the draw program twice: HAS_MIP = false (plain, the one every draw without mipmap words uses, built at start) and
 // HAS_MIP = true (built in the background, used by the batches that carry a mipmap table). With false every use below folds away.
 override HAS_MIP: bool = false;
+// Whether there is a texture pack (pack.inc): a set-up's decoded texture may then be a picture of the pack, stored with its smaller levels
+// (PACK_LEVELS in word 24) and, when the game's clamp or repeat region leaves only a part of the texture, holding only that part (PACK_PART).
+// With false every use below folds away.
+override HAS_PACK: bool = false;
+const PACK_LEVELS: u32 = 0x80000000u;
+const PACK_PART: u32 = 0x40000000u;
 
 // Where a*b+c is fused into one rounding differs between shader compilers: FXC and the graphics drivers fuse their own way and
 // Microsoft's DXC another, which moved a colour or a texel position by the last bit on a few pixels (docs/speed.md, section DXC).
@@ -803,12 +809,76 @@ fn sample_scaled(s: Setup, uin: f32, vin: f32) -> u32 {
     return o.x | (o.y << 8u) | (o.z << 16u) | (o.w << 24u);
 }
 
+// The clamp region of a texture with 2^hd_shift texels for each of the game's; region repeat keeps the place inside the game's texel and masks
+// the rest as the game does.
+fn wrap_hd(v: i32, size: i32, m: u32, mn: u32, mx: u32, hd_shift: u32) -> i32 {
+    let inner = (1u << hd_shift) - 1u;
+    if (m == 3u) {
+        return wrap_coord(v, size, m, (mn << hd_shift) | inner, mx << hd_shift);
+    }
+    return wrap_coord(v, size, m, mn << hd_shift, (mx << hd_shift) | inner);
+}
+
+// Where the stored part of a texture begins on one axis, and how many of the game's texels it is wide: all of it, or what region clamp (2) and
+// region repeat (3) leave (axis_of in pack.inc).
+fn pack_part(m: u32, mn: u32, mx: u32, size: u32) -> vec2<u32> {
+    if (m == 2u) {
+        return vec2<u32>(mn, mx + 1u - mn);
+    }
+    if (m == 3u) {
+        return vec2<u32>(mx, (mn | mx) + 1u - mx);
+    }
+    return vec2<u32>(0u, size);
+}
+
+// The stored size of a pack's picture, in the game's texels.
+fn pack_size(s: Setup) -> vec2<u32> {
+    if ((s.dec & PACK_PART) != 0u) {
+        return vec2<u32>(pack_part(mode(s, 24u, 2u), s.minu, s.maxu, 1u << s.tw).y, pack_part(mode(s, 26u, 2u), s.minv, s.maxv, 1u << s.th).y);
+    }
+    return vec2<u32>(1u << s.tw, 1u << s.th);
+}
+
+// Word 24 for level n of a pack's picture: the levels lie one after the other, each a quarter of the one before, down to the game's own size.
+fn pack_level(s: Setup, n: u32) -> u32 {
+    let shift = (s.dec >> 28u) & 3u;
+    let size = pack_size(s);
+    var at = s.dec & 0x0FFFFFFFu;
+    for (var i = 0u; i < n; i = i + 1u) {
+        at = at + ((size.x * size.y) << (2u * (shift - i)));
+    }
+    return at | ((shift - n) << 28u) | (s.dec & (PACK_LEVELS | PACK_PART));
+}
+
+// How the shape's texture coordinates (s, t, q as in its corners) change from one of the console's pixels to the next, set by shade_at.
+var<private> pack_dx: vec3<f32> = vec3<f32>(0.0);
+var<private> pack_dy: vec3<f32> = vec3<f32>(0.0);
+
+fn is_pack(s: Setup) -> bool {
+    return HAS_PACK && s.dec != 0xFFFFFFFFu && (s.dec & PACK_LEVELS) != 0u;
+}
+
+// The level of a pack's picture that suits the pixel: 0 the largest, one more for each halving, not past the game's own size (there the pack's
+// picture shows what the game's texture would). Half a level sharper than one texel per pixel: filtering between texels bridges up to two.
+fn pack_lod(s: Setup, st: vec2<f32>, q: f32) -> f32 {
+    var dx = pack_dx.xy / 16.0;
+    var dy = pack_dy.xy / 16.0;
+    if (!has(s, F_FST)) {
+        let size = vec2<f32>(f32(1u << s.tw), f32(1u << s.th));
+        dx = (pack_dx.xy - st / q * pack_dx.z) / q * size;
+        dy = (pack_dy.xy - st / q * pack_dy.z) / q * size;
+    }
+    let texels = max(dot(dx, dx), dot(dy, dy)) / f32(SCALE * SCALE);
+    let most = f32((s.dec >> 28u) & 3u);
+    return clamp(0.5 * log2(clamp(texels, 1e-6, 1e6)) + most - 0.5, 0.0, most);
+}
+
 fn texel_x_hd(s: Setup, xi: i32, hd_shift: u32) -> u32 {
-    return u32(wrap_coord(xi, 1 << (s.tw + hd_shift), mode(s, 24u, 2u), s.minu << hd_shift, ((s.maxu + 1u) << hd_shift) - 1u));
+    return u32(wrap_hd(xi, 1 << (s.tw + hd_shift), mode(s, 24u, 2u), s.minu, s.maxu, hd_shift));
 }
 
 fn texel_y_hd(s: Setup, yi: i32, hd_shift: u32) -> u32 {
-    return u32(wrap_coord(yi, 1 << (s.th + hd_shift), mode(s, 26u, 2u), s.minv << hd_shift, ((s.maxv + 1u) << hd_shift) - 1u));
+    return u32(wrap_hd(yi, 1 << (s.th + hd_shift), mode(s, 26u, 2u), s.minv, s.maxv, hd_shift));
 }
 
 fn fetch(s: Setup, xi: i32, yi: i32, k: u32) -> u32 {
@@ -819,8 +889,13 @@ fn fetch_at(s: Setup, x: u32, y: u32, k: u32) -> u32 {
     if (s.dec != 0xFFFFFFFFu) {
         // plan_decodes (gpu.cpp) gives a decoded texture only to a setup whose clamp or repeat region lies inside it, so x and y stay inside the
         // texture; the bound keeps the index inside the buffer in any case (in place of wgpu's run-time check, PS2_GPU_TRUSTED)
-        let hd_shift = (s.dec >> 28u) & 7u;
+        let hd_shift = (s.dec >> 28u) & 3u;
         let dec_base = s.dec & 0x0FFFFFFFu;
+        if (is_pack(s) && (s.dec & PACK_PART) != 0u) {
+            let px = pack_part(mode(s, 24u, 2u), s.minu, s.maxu, 1u << s.tw);
+            let py = pack_part(mode(s, 26u, 2u), s.minv, s.maxv, 1u << s.th);
+            return decoded[min(dec_base + (y - (py.x << hd_shift)) * (px.y << hd_shift) + x - (px.x << hd_shift), arrayLength(&decoded) - 1u)];
+        }
         return decoded[min(dec_base + (y << (s.tw + hd_shift)) + x, arrayLength(&decoded) - 1u)];
     }
     return convert(s, load_texel(addr(s.tf, x, y), k));
@@ -920,12 +995,13 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
         return sample_scaled(s, uin, vin);
     }
     if (s.dec != 0xFFFFFFFFu) {
-        let hd_shift = (s.dec >> 28u) & 7u;
+        let hd_shift = (s.dec >> 28u) & 3u;
         if (hd_shift > 0u) {
             let scale_f = f32(1u << hd_shift);
             let uhd = uin * scale_f;
             let vhd = vin * scale_f;
-            if (!has(s, F_BILINEAR)) {
+            // (a pack's picture is always filtered between its own texels: the game's choice was about its texels, which are 2^hd_shift of them wide)
+            if (!has(s, F_BILINEAR) && !is_pack(s)) {
                 return fetch_at(s, texel_x_hd(s, i32(floor(uhd)), hd_shift), texel_y_hd(s, i32(floor(vhd)), hd_shift), k);
             }
             let u = uhd - 0.5;
@@ -1261,6 +1337,13 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
                 base.flags = base.flags & ~F_BILINEAR;
             }
         }
+        // A pack's picture has levels of its own (the game's texture has none then: plan in pack.inc), chosen by the size of a texel on the screen.
+        let packed = is_pack(s);
+        if (packed) {
+            let lod = pack_lod(s, vec2<f32>(at.s, at.t), q);
+            p.level = u32(floor(lod));
+            p.frac = lod - floor(lod);
+        }
         let levels = select(1u, 2u, p.frac > 0.0);
         var t = 0u;
         for (var i = 0u; i < levels; i = i + 1u) {
@@ -1268,7 +1351,9 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
             var l = base;
             var lu = u;
             var lv = v;
-            if (n != 0u) {
+            if (packed) {
+                l.dec = pack_level(s, min(n, (s.dec >> 28u) & 3u));
+            } else if (n != 0u) {
                 l = level_setup(base, n);
                 if (has(s, F_FST)) {
                     lu = u / f32(1u << n);
@@ -1506,6 +1591,10 @@ fn edge_at(ax: f32, ay: f32, bx: f32, by: f32, qx: f32, qy: f32) -> f32 {
 
 fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
     rt_copy = false;
+    if (HAS_PACK) {
+        pack_dx = vec3<f32>(0.0);
+        pack_dy = vec3<f32>(0.0);
+    }
     // word 1: the kind of shape in the low byte, bit 8 when the texture is an upscaled picture the GS drew (gpu.cpp, kUpscaledSource)
     let kind = data[p + 1u] & 0xFFu;
     upscaled_source = (data[p + 1u] & 0x100u) != 0u;
@@ -1589,6 +1678,11 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
                 qx = clamp(qx, ax, max(ax, ceil(rx1) - 1.0));
                 qy = clamp(qy, ay, max(ay, ceil(ry1) - 1.0));
             }
+            // A piece laid over whole texels of a texture pack's picture (lay_whole in pack.inc): each pixel at its own centre, up to the edges.
+            if (HAS_PACK && (data[p + 1u] & 0x200u) != 0u) {
+                qx = px + 0.5 / f32(SCALE);
+                qy = py + 0.5 / f32(SCALE);
+            }
             let w0 = cross2(x1 - qx, y2 - qy, x2 - qx, y1 - qy) * inv;
             let w1 = cross2(x2 - qx, y0 - qy, x0 - qx, y2 - qy) * inv;
             let w2 = 1.0 - w0 - w1;
@@ -1605,6 +1699,12 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let t1 = vertex_tex(p, 1u);
             let t2 = vertex_tex(p, 2u);
             var t = weighted4(t0, t1, t2, w0, w1, w2);
+            if (is_pack(s)) {  // the weights' change per pixel, from their formulas above
+                let gx = vec2<f32>(y1 - y2, y2 - y0) * inv;
+                let gy = vec2<f32>(x2 - x1, x0 - x2) * inv;
+                pack_dx = (t0.xyz - t2.xyz) * gx.x + (t1.xyz - t2.xyz) * gx.y;
+                pack_dy = (t0.xyz - t2.xyz) * gy.x + (t1.xyz - t2.xyz) * gy.y;
+            }
             t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
             at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, tz);
         }
@@ -1643,7 +1743,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let centre = select(0.0, 0.5 / f32(SCALE) - 0.5, SCALE > 1u);
             var ux = px + centre;
             var uy = py + centre;
-            let is_hd_override = s.dec != 0xFFFFFFFFu && ((s.dec >> 28u) & 7u) > 0u;
+            let is_hd_override = s.dec != 0xFFFFFFFFu && ((s.dec >> 28u) & 3u) > 0u;
             let direct = s.tpsm == 0x00u || s.tpsm == 0x01u || s.tpsm == 0x02u || s.tpsm == 0x0Au || s.tpsm >= 0x30u;
             // (a bilinear read of an upscaled picture is exact one to one by itself: snapped, all its samples would read the same spot)
             let point = has(s, F_TME) && !is_hd_override && (!has(s, F_BILINEAR) || (direct && !upscaled_source)) && !mip_levels(s);
@@ -1673,6 +1773,10 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
                 ux = clamp(ux, ax, max(ax, ceil(max(x0, x0 + dx)) - 1.0));
                 uy = clamp(uy, ay, max(ay, ceil(max(y0, y0 + dy)) - 1.0));
             }
+            if (HAS_PACK && (data[p + 1u] & 0x200u) != 0u) {  // laid over whole texels of a pack's picture, as above
+                ux = px + 0.5 / f32(SCALE);
+                uy = py + 0.5 / f32(SCALE);
+            }
             var tx = 0.0;
             var ty = 0.0;
             if (dx != 0.0) {
@@ -1680,6 +1784,10 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             }
             if (dy != 0.0) {
                 ty = (uy - y0) / dy;
+            }
+            if (is_pack(s) && dx != 0.0 && dy != 0.0) {
+                pack_dx = vec3<f32>((b.x - a.x) / dx, 0.0, 0.0);
+                pack_dy = vec3<f32>(0.0, (b.y - a.y) / dy, 0.0);
             }
             let c = vertex_attr(p, 1u);
             at = Attr(c.x, c.y, c.z, c.w, lerp1(a.x, b.x, tx), lerp1(a.y, b.y, ty), b.z, b.w, data[p + 24u]);

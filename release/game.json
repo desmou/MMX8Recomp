@@ -22,9 +22,19 @@
     "sizes": ["1× (original)", "2× (720p)", "3× (1080p)", "4× (1440p)", "5× (4K)", "6×"]
   },
   "display_hint": "120 fps and above show pictures made between the game's own 60. Widescreen shows more of each stage at the sides; the status bars move out to the edges, text and menus keep their shape, and films and menu screens stay 4:3.",
+  "graphics_hint": "Texture pack draws a pack made for PCSX2 in place of the game's textures. Put the pack in a folder named textures beside keys.ini (Gameplay, Open saves folder). Without one, nothing changes.",
   "disc_formats": ["iso"],
   "build_time": "around ten minutes",
-  "options": [],
+  "options": [
+    {
+      "name": "texture_pack",
+      "label": "Texture pack",
+      "page": "Graphics",
+      "default": "on",
+      "menu": "texture pack",
+      "choices": [["off", "Off"], ["on", "On"]]
+    }
+  ],
   "art": {
     "title": ["MEGA MAN", "X8"],
     "recomp": "large",

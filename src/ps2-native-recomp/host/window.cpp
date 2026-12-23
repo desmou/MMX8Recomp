@@ -969,6 +969,8 @@ void menu_paint(bool show_again = true) {
         v.ultrawide = ps2::g_options.widescreen && ps2::g_options.ultrawide;
         v.motion_blur = ps2::g_options.motion_blur;
         v.free_camera = ps2::g_options.free_camera;
+        v.texture_pack = ps2::g_options.texture_pack;
+        v.texture_files = ps2::g_options.texture_pack_files;
         v.vsync = ps2::g_options.vsync;
         v.counter = ps2::g_options.fps_counter;
         v.deadzone = g_keys.stick_deadzone;
@@ -1224,6 +1226,15 @@ void menu_command(quickmenu::Command c, int step) {
         rewrite_keys_file([on](const std::string &t) { return keymap::with_free_camera(t, on); }, "free camera");
         set_notice(on ? "Free camera on (experimental, right stick)" : "Free camera off");
         std::fprintf(stderr, "[menu] free camera %s\n", on ? "on" : "off");
+        break;
+    }
+    case Command::texture_pack: {
+        const bool on = !ps2::g_options.texture_pack;
+        ps2::g_options.texture_pack = on;
+        g_keys.texture_pack = on ? 1 : 0;
+        rewrite_keys_file([on](const std::string &t) { return keymap::with_texture_pack(t, on); }, "texture pack");
+        set_notice(!on ? "Texture pack: off" : ps2::g_options.texture_pack_files > 0 ? "Texture pack: on" : "Texture pack: on (nothing in the textures folder)");
+        std::fprintf(stderr, "[menu] texture pack %s\n", on ? "on" : "off");
         break;
     }
     case Command::vsync: {
@@ -2158,6 +2169,9 @@ bool open_window(bool fullscreen) {
     // quick menu switches it while the game runs)
     if (!ps2::g_options.free_camera && !ps2::g_options.free_camera_off && g_keys.free_camera == 1) ps2::g_options.free_camera = true;
     if (ps2::g_options.free_camera) std::fprintf(stderr, "[input] free camera on (experimental)\n");
+    // the texture pack: --no-texture-pack, else the 'texture_pack' line of keys.ini (the quick menu switches it while the game runs)
+    if (ps2::g_options.texture_pack && g_keys.texture_pack == 0) ps2::g_options.texture_pack = false;
+    if (!ps2::g_options.texture_pack) std::fprintf(stderr, "[video] texture pack off\n");
     // the 'vsync' and 'show_fps' lines (the quick menu switches both while the game runs)
     ps2::g_options.vsync = g_keys.vsync;
     ps2::g_options.fps_counter = g_keys.fps_counter;

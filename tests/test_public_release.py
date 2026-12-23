@@ -112,15 +112,36 @@ class Manifest(unittest.TestCase):
         self.assertEqual(package.GAME["memory_card"], "mmx8.ps2")
         # RecompLauncher offers every setting the launchers have.
         self.assertEqual([s["id"] for s in self.profile["settings"]],
-                         ["window", "aspect", "scale", "fps", "vsync", "look", "sharp_2d", "fps_counter", "hdr",
-                          "hdr_paper_white", "hdr_peak", "button_prompts", "stick_deadzone"])
+                         ["window", "aspect", "scale", "fps", "vsync", "look", "sharp_2d", "texture_pack",
+                          "fps_counter", "hdr", "hdr_paper_white", "hdr_peak", "button_prompts", "stick_deadzone"])
         self.assertEqual({s["id"] for s in self.profile["settings"]}, {s["name"] for s in recomp_profile.settings()})
-        # The game has no settings of its own (release/game.json), and no ultrawide picture: 4:3 or 16:9.
-        self.assertEqual(package.GAME["options"], [])
+        # The game has no ultrawide picture: 4:3 or 16:9.
         self.assertFalse(package.GAME["picture"]["ultrawide"])
         self.assertEqual(values("aspect"), ["off", "on"])
         (aspect,) = [s for s in self.profile["settings"] if s["id"] == "aspect"]
         self.assertEqual([c["args"] for c in aspect["choices"]], [[], ["--aspect=4:3"], ["--aspect=16:9"]])
+
+    def test_texture_pack_in_all_three_places(self):
+        # The game's one setting of its own: the same name, choices and default in the launcher, RecompLauncher and the quick menu.
+        (option,) = package.GAME["options"]
+        self.assertEqual((option["name"], option["label"], option["page"], option["default"]), ("texture_pack", "Texture pack", "Graphics", "on"))
+        self.assertEqual(option["choices"], [["off", "Off"], ["on", "On"]])
+        (setting,) = [s for s in self.profile["settings"] if s["id"] == "texture_pack"]
+        self.assertEqual(setting["label"], option["label"])
+        self.assertEqual([(c["label"], c["args"]) for c in setting["choices"]],
+                         [("In-game setting", []), ("Off", ["--texture-pack=off"]), ("On", ["--texture-pack=on"])])
+        host = ROOT / package.VENDORED / "host"
+        menu = (host / "quickmenu.cpp").read_text(encoding="utf-8")
+        self.assertIn('"Texture pack:  < off >"', menu)
+        self.assertIn('"Texture pack:  < on >"', menu)
+        self.assertRegex(menu.split("Command Menu::side()")[1], r"Command::texture_pack")
+        # The game reads and writes the launcher's line of keys.ini, and takes a file without one as on.
+        keymap = (host / "keymap.cpp").read_text(encoding="utf-8")
+        self.assertIn('name == "texturepack"', keymap)
+        self.assertIn('"texture_pack = "', keymap)
+        self.assertIn("std::atomic<bool> texture_pack{true};",
+                      (ROOT / package.VENDORED / "runtime/include/ps2/system.hpp").read_text(encoding="utf-8"))
+        self.assertIn("# texture_pack = on", (ROOT / "scripts/keys.ini").read_text(encoding="utf-8").splitlines())
 
     def test_setting_words_are_the_games(self):
         keymap = (ROOT / package.VENDORED / "host/keymap.cpp").read_text(encoding="utf-8")
@@ -155,9 +176,9 @@ class LauncherSources(unittest.TestCase):
         self.assertEqual((profile["app"], profile["serial"], profile["files"], profile["id"]),
                          ("Mega Man X8 Recomp", "SLUS-20960", "Mega-Man-X8-Recomp", "mega-man-x8-recomp"))
         self.assertEqual((profile["game_dir"], profile["build_dir"]), ("games/mmx8", "build/native-mmx8"))
-        # The game draws whole 448-line pictures, has no ultrawide picture and no settings of its own.
+        # The game draws whole 448-line pictures, has no ultrawide picture and one setting of its own.
         self.assertEqual((profile["picture"]["lines"], profile["picture"]["ultrawide"]), (448, False))
-        self.assertEqual(profile["options"], [])
+        self.assertEqual([o["name"] for o in profile["options"]], ["texture_pack"])
 
     def test_default_keys_describe_the_newer_settings(self):
         text = (ROOT / "scripts/keys.ini").read_text(encoding="utf-8")
