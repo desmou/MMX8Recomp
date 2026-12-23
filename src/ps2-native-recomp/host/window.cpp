@@ -47,6 +47,7 @@
 
 #include "keymap.hpp"
 #include "quickmenu.hpp"
+#include "ps2/cheats.hpp"
 #include "ps2/crash.hpp"
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
@@ -1009,6 +1010,9 @@ quickmenu::Values menu_values() {
     else if (g_sharp_next != g_sharp_now) v[Item::sharp_2d].note = "This run: " + g_menu.setting(Item::sharp_2d).label(keymap::sharp_2d_word(g_sharp_now)) + ".";
     v[Item::motion_blur].value = on(ps2::g_options.motion_blur);
     v[Item::free_camera].value = on(ps2::g_options.free_camera);
+    v[Item::infinite_health].value = on(ps2::g_options.infinite_health);
+    for (std::size_t i = 0; i < g_menu.unlocks.size(); ++i) v.unlocked.push_back(ps2::cheats::unlocked(i));
+    if (!ps2::cheats::ready()) v.unlock_reason = ps2::cheats::game().where;
     v[Item::texture_pack].value = on(ps2::g_options.texture_pack);
     if (!ps2::g_options.texture_pack_files) v[Item::texture_pack].reason = "There is no texture pack in the textures folder.";
     v[Item::fps_counter].value = keymap::fps_counter_word(ps2::g_options.fps_counter);
@@ -1248,6 +1252,7 @@ void apply_setting(quickmenu::Item item, const std::string &value, bool tell) {
         break;
     case Item::motion_blur: ps2::g_options.motion_blur = g_keys.motion_blur == 1; break;
     case Item::free_camera: ps2::g_options.free_camera = g_keys.free_camera == 1; break;
+    case Item::infinite_health: ps2::g_options.infinite_health = g_keys.infinite_health == 1; break;
     case Item::texture_pack: ps2::g_options.texture_pack = g_keys.texture_pack == 1; break;
     case Item::voices:
         g_voices_next = value == keymap::voices_word(ps2::g_options.voices_names[1]) ? 1 : 0;
@@ -1291,6 +1296,17 @@ void menu_action(const quickmenu::Action &action) {
             if (s.offered && now[s.item].value != s.standard) apply_setting(s.item, s.standard, false);
         show_message("Every setting is back to its default");
         break;
+    }
+    case Does::unlock: {
+        const std::size_t i = static_cast<std::size_t>(std::atoi(action.value.c_str()));
+        if (ps2::cheats::unlocked(i)) {
+            show_message(g_menu.unlocks[i].name + ": unlocked already");
+            break;
+        }
+        // the game has to run for it, as for a quick save: its answer is shown over the picture
+        close_menu("an unlock");
+        ps2::cheats::enter(i);
+        return;
     }
     case Does::key_standard:
         keymap::restore_default_inputs(g_keys, g_menu.key_row(), changed);
@@ -1486,7 +1502,7 @@ void show_notice() {
             show_message(n.text, n.kind == 4);
         }
         if (n.kind == 2 && g_pipe) g_pipe->flush();  // the sound from before the load (the tone comes on top of the game's sound, so it stays)
-        if (g_beep_on && n.kind > 0) g_beep_request = n.kind;
+        if (g_beep_on && n.kind > 0 && n.kind < 5) g_beep_request = n.kind;
         refresh_title();
     } else if (!g_notice_text.empty() && static_cast<Sint32>(SDL_GetTicks() - g_notice_until) >= 0) {
         g_notice_text.clear();
@@ -2176,6 +2192,13 @@ bool open_window(bool fullscreen) {
     // quick menu switches it while the game runs)
     if (!ps2::g_options.free_camera && !ps2::g_options.free_camera_off && g_keys.free_camera == 1) ps2::g_options.free_camera = true;
     if (ps2::g_options.free_camera) std::fprintf(stderr, "[input] free camera on (experimental)\n");
+    // infinite health: --infinite-health, else the 'infinite_health' line of keys.ini (the quick menu switches it while the game runs)
+    if (g_keys.infinite_health == 1) ps2::g_options.infinite_health = true;
+    // what the game's cheats.txt has goes on the menu's Cheats page; a game without its health's place has no such setting
+    if (ps2::cheats::game().health.empty()) g_menu.setting(quickmenu::Item::infinite_health).offered = false, ps2::g_options.infinite_health = false;
+    if (ps2::g_options.infinite_health) std::fprintf(stderr, "[cheats] infinite health on\n");
+    g_menu.unlocks.clear();
+    for (const ps2::cheats::Unlock &u : ps2::cheats::game().unlocks) g_menu.unlocks.push_back({u.name, u.about});
     // the texture pack: --no-texture-pack, else the 'texture_pack' line of keys.ini (the quick menu switches it while the game runs)
     if (ps2::g_options.texture_pack && g_keys.texture_pack == 0) ps2::g_options.texture_pack = false;
     if (!ps2::g_options.texture_pack) std::fprintf(stderr, "[video] texture pack off\n");

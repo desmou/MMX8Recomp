@@ -116,8 +116,15 @@ std::string fitted(ImFont* font, float size, const std::string& text, float widt
     return dots;
 }
 enum Align { Left, Centre };
-void print(float x, float y, float w, float h, ImFont* font, float size, const std::string& text, ImU32 c, Align align = Left) {
-    const float px = size * em * k;
+enum Fit { Cut, Shrink };  // (a line too long for its box: cut with an ellipsis, or, for the game's title, made smaller)
+void print(float x, float y, float w, float h, ImFont* font, float size, const std::string& text, ImU32 c, Align align = Left,
+           Fit fit = Cut) {
+    float px = size * em * k;
+    if (fit == Shrink) {  // (this program's title face is wider than Windows' Segoe UI: a title that fits there may not here)
+        // (again until it fits: each size is drawn from its own glyphs, so a width does not scale exactly with the size)
+        auto wide = [&](float s) { return font->CalcTextSizeA(s, FLT_MAX, 0, text.c_str()).x; };
+        for (int i = 0; i < 20 && wide(px) > w * k; ++i) px *= std::min(0.99f, w * k / wide(px));
+    }
     const std::string shown = fitted(font, px, text, w * k);
     const ImVec2 measured = font->CalcTextSizeA(px, FLT_MAX, 0, shown.c_str());
     ImVec2 p = at(x, y);
@@ -367,6 +374,7 @@ const char* name_of(Page which) {
     case Page::Interface: return "Interface";
     case Page::Accessibility: return "Accessibility";
     case Page::Build: return "Build & updates";
+    case Page::Cheats: return "Gameplay > Cheats";
     }
     return "";
 }
@@ -397,12 +405,12 @@ void surface() {
     if constexpr (game::art::recomp_lines) {  // the title line by line, each in its face and colour
         for (const auto& l : game::art::title_lines)
             print(float(l.x), float(l.y), 291, l.title ? 53 : 36, l.title ? title_font : heading_font, l.title ? 48 : 31, l.text,
-                  col(l.color));
-    } else print(25, 66, 291, 53, title_font, 48, game::art::name, white);
+                  col(l.color), Left, Shrink);
+    } else print(25, 66, 291, 53, title_font, 48, game::art::name, white, Left, Shrink);
     if (game::art::recomp_lines) {
         // (RECOMP is on the version line below)
     } else if (game::art::recomp_inline) {  // RECOMP follows the title's second line, in the smaller face
-        print(25, 108, 291, 53, title_font, 48, game::art::name2, white);
+        print(25, 108, 291, 53, title_font, 48, game::art::name2, white, Left, Shrink);
         const float wide = title_font->CalcTextSizeA(48 * em * k, FLT_MAX, 0, game::art::name2).x / k;
         print(25 + std::round(wide) + 14, 127, 110, 27, action_font, 19, "RECOMP", secondary);
     } else if (game::art::recomp_small) print(29, 125, 291, 27, action_font, 19, "RECOMP", secondary);

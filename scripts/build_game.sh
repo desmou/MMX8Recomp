@@ -45,6 +45,8 @@ tr -d '\r' < "$here/mmx8-buttons.txt" > "$game/buttons.txt"
 tr -d '\r' < "$here/mmx8-voices.txt" > "$game/voices.txt"
 # The quick menu leaves out the settings this game does not have: menu.txt names those it has (mmx8-menu.txt).
 tr -d '\r' < "$here/mmx8-menu.txt" > "$game/menu.txt"
+# The quick menu's Cheats page: cheats.txt says where the characters' health is, and has the title screen's button codes (mmx8-cheats.txt).
+tr -d '\r' < "$here/mmx8-cheats.txt" > "$game/cheats.txt"
 
 say 0.16 "Fetching the graphics and window libraries"
 bash scripts/setup.sh --native-only

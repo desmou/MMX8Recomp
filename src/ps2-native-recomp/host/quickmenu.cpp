@@ -258,6 +258,7 @@ std::vector<Setting> all_settings() {
 #define WINDOWS_ONLY() list.back().offered = false;
 #endif
 #define GAME_SETTING() list.back().game_only = true;
+#define CHEAT() list.back().cheat = true;
 #include "quickmenu_table.inc"
 #undef SETTING
 #undef CHOICE
@@ -265,6 +266,7 @@ std::vector<Setting> all_settings() {
 #undef OTHER
 #undef WINDOWS_ONLY
 #undef GAME_SETTING
+#undef CHEAT
     for (Setting &s : list) s.offered = s.offered && !s.choices.empty();  // (the voices' languages are the game's: the window adds them)
     return list;
 }
@@ -387,10 +389,19 @@ std::vector<Menu::Line> Menu::lines() const {
         for (int i = 0; i < static_cast<int>(values_.button_rows.size()); ++i) list.push_back({Item::button, i});
         return list;
     }
+    if (page_ == Page::cheats) {
+        for (const Setting &s : settings_)
+            if (s.offered && s.cheat) list.push_back({s.item, 0});
+        for (int i = 0; i < static_cast<int>(unlocks.size()); ++i) list.push_back({Item::unlock, i});
+        return list;
+    }
     if (tab_ == Tab::controls) list.push_back({Item::keyboard_keys, 0}), list.push_back({Item::controller_buttons, 0});
     for (const Setting &s : settings_)
-        if (s.offered && s.tab == tab_) list.push_back({s.item, 0});
-    if (tab_ == Tab::gameplay) list.push_back({Item::reset_all, 0});
+        if (s.offered && s.tab == tab_ && !s.cheat) list.push_back({s.item, 0});
+    if (tab_ == Tab::gameplay) {
+        if (!unlocks.empty() || std::any_of(settings_.begin(), settings_.end(), [](const Setting &s) { return s.offered && s.cheat; })) list.push_back({Item::cheats, 0});
+        list.push_back({Item::reset_all, 0});
+    }
     return list;
 }
 
@@ -468,11 +479,15 @@ Action Menu::ok() {
         return {};
     case Item::keyboard_keys:
     case Item::controller_buttons:
-        page_ = line.item == Item::keyboard_keys ? Page::keyboard : Page::controller;
+    case Item::cheats:
+        page_ = line.item == Item::keyboard_keys ? Page::keyboard : line.item == Item::cheats ? Page::cheats : Page::controller;
         row_ = top_ = 0;
         return {};
     case Item::key: capturing_ = true; return {Does::key_edit, line.item, ""};
     case Item::default_keys: return {Does::keys_standard, line.item, ""};
+    case Item::unlock:
+        if (!values_.unlock_reason.empty()) return {};  // (the description says why not)
+        return {Does::unlock, line.item, std::to_string(line.index)};
     default: break;
     }
     const Setting *s = find(line.item);
@@ -486,9 +501,13 @@ Action Menu::back() {
     if (asked) return {};
     if (page_ == Page::main) return {Does::resume, Item::none, ""};
     on_commands_ = false;
-    row_ = page_ == Page::keyboard ? 0 : 1;  // the row that opened it, the first two of Controls
-    top_ = 0;
+    const Item opened = page_ == Page::keyboard ? Item::keyboard_keys : page_ == Page::cheats ? Item::cheats : Item::controller_buttons;
     page_ = Page::main;
+    row_ = top_ = 0;
+    const std::vector<Line> list = lines();
+    for (int i = 0; i < static_cast<int>(list.size()); ++i)
+        if (list[i].item == opened) row_ = i;  // the row that opened it
+    fit(static_cast<int>(list.size()));
     return {};
 }
 
@@ -553,6 +572,8 @@ std::string Menu::description(const Line &line) const {
     switch (line.item) {
     case Item::keyboard_keys: return "Which key or mouse button works which button of the game's controller.";
     case Item::controller_buttons: return "Which button of your controller works which button of the game's own.";
+    case Item::cheats: return "What makes the game easier, and what it unlocks for its secret button codes.";
+    case Item::unlock: return line.index < static_cast<int>(unlocks.size()) ? unlocks[line.index].about : std::string();
     case Item::reset_all: return "Every setting in this menu back to its default. The keys stay as they are.";
     case Item::key: return "OK, then press the new key or mouse button. Del puts back this button's default keys.";
     case Item::default_keys: return "Every button of this page back to its default keys.";
@@ -614,7 +635,8 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
             x += width + 4;
         }
     } else {
-        c.text(kPad + 6, y + 2, std::string(tab_name(Tab::controls)) + " > " + (page_ == Page::keyboard ? "Keyboard keys" : "Controller buttons"), kTitle);
+        const std::string where = page_ == Page::cheats ? "Cheats" : page_ == Page::keyboard ? "Keyboard keys" : "Controller buttons";
+        c.text(kPad + 6, y + 2, std::string(tab_name(tab_)) + " > " + where, kTitle);
     }
     y += 15;
     c.rule(y);
@@ -631,6 +653,17 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
         switch (line.item) {
         case Item::keyboard_keys: name = "Keyboard keys", value = ">"; break;
         case Item::controller_buttons: name = "Controller buttons", value = ">"; break;
+        case Item::cheats:
+            name = "Cheats", value = ">";
+            for (const Setting &cheat : settings_) changed = changed || (cheat.offered && cheat.cheat && values[cheat.item].value != cheat.standard);
+            break;
+        case Item::unlock: {
+            const bool done = line.index < static_cast<int>(values.unlocked.size()) && values.unlocked[line.index];
+            name = "Unlock " + unlocks[line.index].name;
+            value = done ? "Unlocked" : "";
+            dim = !values.unlock_reason.empty();
+            break;
+        }
         case Item::reset_all: name = armed ? "Reset all options? Press again" : "Reset all options", warning = true; break;
         case Item::default_keys: name = "Put back the default keys"; break;
         case Item::key:
@@ -676,7 +709,7 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
     std::vector<std::string> text = wrapped(message_.empty() ? description(line) : message_, inner - 12);
     const std::size_t about = text.size();
     if (message_.empty())
-        for (const std::string &more : wrapped(now.reason, inner - 12)) text.push_back(more);
+        for (const std::string &more : wrapped(line.item == Item::unlock ? values.unlock_reason : now.reason, inner - 12)) text.push_back(more);
     for (std::size_t i = 0; i < text.size() && i < static_cast<std::size_t>(kTextLines); ++i)
         c.text(kPad + 6, y + static_cast<int>(i) * kTextLine, text[i], !message_.empty() ? (message_failed_ ? kWarning : kTitle) : i >= about ? kTitle : kText);
     y += kTextLines * kTextLine + 2;
@@ -690,7 +723,7 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
     const auto footer = [&](const std::vector<Key> &keys) {
         // a page is left with Back first, and the controller's page only shows what is
         const auto works = [&](const Key &k) {
-            return page_ == Page::main || (k.does != "tabs" && (page_ == Page::keyboard || (k.does != "OK" && k.does != "default")));
+            return page_ == Page::main || (k.does != "tabs" && (page_ != Page::controller || (k.does != "OK" && k.does != "default")));
         };
         int used = 0;
         for (const Key &k : keys)
@@ -705,7 +738,7 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
         y += 11;
     };
     const bool xbox = values.pad_family == 3, nintendo = values.pad_family == 4;
-    const char *const change = page_ == Page::main ? "move, change" : "move";
+    const char *const change = page_ == Page::main || page_ == Page::cheats ? "move, change" : "move";
     footer({{"Arrows", change}, {"Enter", "OK"}, {"Q E", "tabs"}, {"Del", "default"}, {"Backspace", "back"}, {"F1", "close"}});
     footer({{"D-pad", change},
             {xbox ? "A" : nintendo ? "B" : "Cross", "OK"},

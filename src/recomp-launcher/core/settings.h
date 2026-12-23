@@ -10,8 +10,9 @@
 
 namespace core {
 
-// The launcher's pages, numbered as launcher_view::Page numbers them: Home, the settings tabs every recomp shares, Build.
-enum Page : int { Home, Gameplay, Controls, Display, Graphics, Audio, Interface, Accessibility, Build };
+// The launcher's pages, numbered as launcher_view::Page numbers them: Home, the settings tabs every recomp shares, Build,
+// and the page Gameplay opens.
+enum Page : int { Home, Gameplay, Controls, Display, Graphics, Audio, Interface, Accessibility, Build, Cheats };
 
 enum class Store {
     Keys,      // a line of the game's own settings file (PlayStation 2: keys.ini), which the game reads itself

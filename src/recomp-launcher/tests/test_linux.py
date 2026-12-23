@@ -409,6 +409,17 @@ class EditionLauncher(LinuxLauncher):
         self.assertIn("example-quest-recomp setup <patch.xdelta> [<disc.cue|.bin|.iso>] [--portable] [--no-shortcut]", usage)
         self.assertIn("(Hard Mode 2.0)", usage)
 
+    def test_the_cheats_page(self):
+        # Gameplay's Cheats… button opens it, Back to Gameplay leaves it, and so does Esc; --screenshot draws it too
+        self.sh("cheats", '"$D/$P" --screenshot "$T/shot"; test -s "$T/shot-cheats.png"')
+        self.sh("cheats", '"$D/$P" setup --portable --no-shortcut "$D/disc.cue"; "$D/$P" play --endless-hearts=on')
+        self.assertIn("\nendless_hearts = on\n", self.sh("cheats", 'cat "$D/Data/keys.ini"'))
+        # (a click on an empty place before each picture, so that no button is drawn under the pointer)
+        away = "wait 3\nclick 700 470\nwait 3\n"
+        self.window("cheats", f"wait 5\nclick 160 334\n{away}capture $T/gameplay.png\nclick 720 267\n{away}capture $T/cheats.png\n"
+                              f"click 486 461\n{away}capture $T/back.png\nclick 720 267\n{away}key Escape\n{away}capture $T/escaped.png")
+        self.sh("cheats", 'cmp "$T/gameplay.png" "$T/back.png"; cmp "$T/gameplay.png" "$T/escaped.png"; ! cmp -s "$T/gameplay.png" "$T/cheats.png"')
+
     def test_the_mod_from_its_patch(self):
         data = f"{self.root}/mod/dl/Data"  # (Portable, so that the window below is the installation's)
         region = f"{data}/Installations/{RUNTIME_ID}/SLES-12345"

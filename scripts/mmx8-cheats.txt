@@ -1,0 +1,22 @@
+# The cheats of Mega Man X8 (USA, SLUS-20960), for the quick menu's Cheats page (F1, Gameplay). Copied to the game folder as cheats.txt.
+# Addresses are of the game's own memory, in hex; ":1" is one byte, without it a value has four.
+#
+# infinite_health | CURRENT MAXIMUM | ...    once a frame, while Infinite health is on, the current health goes back to the maximum.
+# The game keeps one record for each of X, Zero and Axl. Where the current health is in it: the "Infinite Health" codes on
+# psxdatacenter.com's page of the game (THIRD_PARTY.md), which write a fixed 36 there; the maximum beside it grows with the player's upgrades.
+infinite_health | 0064E14C 0064E150 | 0064E35C 0064E360 | 0064E56C 0064E570
+#
+# screen | WHEN, IN WORDS | ADDRESS VALUE | ...    the game takes the button codes while all of these hold: the title screen's step
+# (0 is "Press Start"), its pictures are loaded (-1 once the film starts), and its logo stands in its place.
+screen | Only while the title screen says Press Start. | 0064D164 0 | 0064D168 0 | 0064D288:1 1
+#
+# unlock | NAME | THE BUTTONS | ADDRESS VALUE | WHAT IT IS    the game's own button codes, as its program holds them (at 0x596AD0), and
+# the byte it sets when it took one. It gives them to the next game started or loaded, but only in Normal and Hard (0x160560).
+unlock | Ultimate Armor X | left left left right right right left left left left right right right | 0064C955:1 1 | X's Ultimate Armor, for the game you start or load next, in Normal or Hard (not Easy).
+unlock | Black Zero | l1 l1 r1 r1 l1 l1 l1 l1 | 0064C956:1 1 | Zero's black armor, for the game you start or load next, in Normal or Hard (not Easy).
+unlock | White Axl | l2 l2 l2 r2 r2 r2 l2 l2 l2 r2 | 0064C957:1 1 | Axl's white armor, for the game you start or load next, in Normal or Hard (not Easy).
+unlock | Sigma Blade | l3 l3 r3 l3 l3 r3 l3 l3 r3 l3 l3 r3 | 0064C950:1 1 | Zero's Sigma Blade, for the game you start or load next, in Normal or Hard (not Easy).
+unlock | Alia | down r1 up l1 square cross triangle circle | 0064C952:1 1 | Alia to play as, for the game you start or load next, in Normal or Hard (not Easy).
+unlock | Layer | square square right cross r1 | 0064C953:1 1 | Layer to play as, for the game you start or load next, in Normal or Hard (not Easy).
+unlock | Pallette | r1 cross left square square | 0064C954:1 1 | Pallette to play as, for the game you start or load next, in Normal or Hard (not Easy).
+unlock | Cut Man | left circle up triangle down cross right square l1 r1 l2 r2 | 0064C951:1 1 | The fight against Cut Man in Troia Base, for the game you start or load next, in Normal or Hard (not Easy).

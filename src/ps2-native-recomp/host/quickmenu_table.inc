@@ -8,9 +8,16 @@
 // OTHER(label)                a value between the choices, written into keys.ini by hand or by the launcher; {} is the value
 // WINDOWS_ONLY()              the setting is left out elsewhere
 // GAME_SETTING()              only some games have it: a game's menu.txt names those it has (Menu::read_game_settings)
+// CHEAT()                     it is on its tab's Cheats page, not among the tab's rows
 
 SETTING(free_camera, gameplay, "Free camera", "free_camera", "off", "The right stick turns the game's camera, and pressing it in puts the camera back.")
 GAME_SETTING()
+CHOICE("Off", "off")
+CHOICE("On", "on")
+
+SETTING(infinite_health, gameplay, "Infinite health", "infinite_health", "off", "Every hit is healed at once. What ends a life at a stroke, such as a fall, still does.")
+GAME_SETTING()
+CHEAT()
 CHOICE("Off", "off")
 CHOICE("On", "on")
 

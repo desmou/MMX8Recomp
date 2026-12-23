@@ -14,7 +14,7 @@
   "game_dir": "games/mmx8",
   "build_dir": "build/native-mmx8",
   "memory_card": "mmx8.ps2",
-  "scripts": ["scripts/prepare_windows.ps1", "scripts/build_game.sh", "scripts/mmx8-entries.txt", "scripts/mmx8-widescreen.txt", "scripts/mmx8-hud.txt", "scripts/mmx8-buttons.txt", "scripts/mmx8-voices.txt", "scripts/mmx8-menu.txt", "scripts/add_voices.py", "scripts/keys.ini"],
+  "scripts": ["scripts/prepare_windows.ps1", "scripts/build_game.sh", "scripts/mmx8-entries.txt", "scripts/mmx8-widescreen.txt", "scripts/mmx8-hud.txt", "scripts/mmx8-buttons.txt", "scripts/mmx8-voices.txt", "scripts/mmx8-menu.txt", "scripts/mmx8-cheats.txt", "scripts/add_voices.py", "scripts/keys.ini"],
   "linux_scripts": ["scripts/prepare_linux.sh", "scripts/check_disc.py"],
   "picture": {
     "lines": 448,
@@ -33,8 +33,19 @@
       "default": "on",
       "menu": "texture pack",
       "choices": [["off", "Off"], ["on", "On"]]
+    },
+    {
+      "name": "infinite_health",
+      "label": "Infinite health",
+      "page": "Cheats",
+      "default": "off",
+      "menu": "cheats",
+      "choices": [["off", "Off"], ["on", "On"]]
     }
   ],
+  "texts": {
+    "cheats": "Infinite health heals every hit at once. What ends a life at a stroke, such as a fall, still does.\nDuring play: F1, then Gameplay, then Cheats. While the title screen says Press Start, the game's own secret codes can be used there too: the armors, the navigators and more."
+  },
   "settings": [
     {
       "name": "voices",

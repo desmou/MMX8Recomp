@@ -335,11 +335,16 @@ const wchar_t* name_of(Page which) {
         return L"Accessibility";
     case Page::Build:
         return L"Build & updates";
+    case Page::Cheats:
+        return L"Gameplay > Cheats";
     default:
         return L"";
     }
 }
-bool active(int id) { return id >= Home && id <= Build && page == static_cast<Page>(id - Home); }
+// The sidebar's current entry: on Cheats that is Gameplay, which opened it.
+bool active(int id) {
+    return id >= Home && id <= Build && (page == Page::Cheats ? Page::Gameplay : page) == static_cast<Page>(id - Home);
+}
 bool visible(const Element& e) {
     if (e.id == 1)
         return is_installed;

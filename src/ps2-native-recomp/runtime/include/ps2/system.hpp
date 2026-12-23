@@ -64,6 +64,8 @@ struct Options {
     // free_camera_off). The quick menu can switch it while the game runs.
     std::atomic<bool> free_camera{false};
     bool free_camera_off = false;
+    // Infinite health (cheats.hpp), in a game whose cheats.txt says where its health is. The quick menu can switch it while the game runs.
+    std::atomic<bool> infinite_health{false};
     std::atomic<int> fps_counter{0};      // on the screen: 0 nothing, 1 the frame rates, 2 the rates and a graph of frame times (video.hpp)
     std::atomic<int> vsync{0};            // 0 fast, 1 on, 2 off (video.hpp, set_vsync)
     // HDR output (gpu.cpp, read at every picture): on uses the screen's HDR mode when Windows has it on for the window's screen (Direct3D 12).
@@ -244,6 +246,10 @@ void flush_memory_card(bool hurry = false);
 // A copy of the memory card as the game sees it now (the file may be up to 50 frames behind). false when no card is in use. With
 // wait false the card is given up after a moment if a card command holds it.
 bool memory_card_image(std::vector<std::uint8_t> &out, bool wait);
+// Copies the memory card file, as the game has it now, to "<name>.backups/<name>.<tag>.ps2" beside it. Made once for a card and never
+// replaced or cleared away (the ordinary backups in that folder are). `where`: the copy; `why`: what went wrong.
+enum class CardCopy { nothing, already, made, failed };  // nothing: no card, or no whole card file yet; already: an earlier run made it
+CardCopy keep_memory_card_copy(const char *tag, std::string &where, std::string &why);
 // For a crash handler (runtime/src/iop/sio2.cpp): the newest card goes to "<card>.crash.ps2" beside the card file, never over it.
 // Returns 0 when the card had not changed since it was last written, 1 when the copy was written (`where`, if not null, names it),
 // 2 when the card was busy, 3 when the copy could not be written. It prints nothing.
@@ -253,13 +259,14 @@ int save_memory_card_after_crash(const char **where);
 enum class QuickKey { save, load, report };
 // Asks for it; any thread may call this. The emulation does the work at the next frame boundary.
 void quick_request(QuickKey key);
-// What the player should be told. kind: 0 working on it, 1 saved, 2 loaded, 3 report written, 4 trouble. Returns the newest message
+// What the player should be told. kind: 0 working on it, 1 saved, 2 loaded, 3 report written, 4 trouble, 5 done (no tone). Returns the newest message
 // that was not taken yet.
 struct QuickNotice {
     std::string text;
     int kind = 0;
 };
 bool quick_notice(QuickNotice &notice);
+void quick_tell(const std::string &text, int kind);  // a message from elsewhere in the runtime; any thread
 // The window thread calls this in its loop: a request the emulation does not answer (the game hangs inside the runner) is given up
 // after a few seconds, and an F9 is then answered from the window thread, without a save state.
 void quick_watchdog();

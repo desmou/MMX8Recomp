@@ -206,6 +206,58 @@ void pages() {
     check(menu.ok().item == Item::stick_deadzone, "Back returns to the row that opened the page");
 }
 
+// Gameplay's Cheats page: a switch and the game's unlocks
+void cheats() {
+    Menu menu;
+    Screen s{menu, standard_values(menu)};
+    menu.unlocks = {{"Black Zero", "Zero's black armor."}, {"White Axl", "Axl's white armor."}};
+    s.values.unlocked = {false, true};
+    s.values.unlock_reason = "Only while the title screen says Press Start.";
+    menu.open();
+    s.draw();
+    s.done(menu.move(0, 1));
+    check(menu.ok().item == Item::free_camera, "Gameplay's first row");
+    s.done(menu.move(0, 1));
+    check(s.done(menu.ok()).does == Does::nothing, "Cheats opens a page");
+    Action a = s.done(menu.move(1, 0));
+    check(a.does == Does::set && a.item == Item::infinite_health && a.value == "on", "its first row is Infinite health");
+    a = s.done(menu.standard());
+    check(a.does == Does::set && a.value == "off", "Del turns it off");
+    s.done(menu.move(0, 1));
+    check(menu.ok().does == Does::nothing, "an unlock that cannot be had now does nothing");
+    s.values.unlock_reason.clear();
+    s.draw();
+    a = menu.ok();
+    check(a.does == Does::unlock && a.value == "0", "on the title screen it asks for the first unlock");
+    s.done(menu.move(0, 1));
+    a = menu.ok();
+    check(a.does == Does::unlock && a.value == "1", "and for the second");
+    check(menu.standard().does == Does::nothing && menu.move(1, 0).does == Does::nothing, "an unlock has no value to change");
+    menu.close();
+    menu.open();
+    s.draw();
+    check(menu.ok().value == "1", "the menu opens again on the same row of the page");
+    check(menu.back().does == Does::nothing, "Back leaves the page");
+    s.draw();
+    check(menu.ok().does == Does::nothing && s.done(menu.move(0, 0)).does == Does::nothing, "to the row that opened it");
+    a = s.done(menu.move(1, 0));
+    check(a.item == Item::infinite_health, "which opens it again, at its top");
+    s.done(menu.back());
+    s.done(menu.move(0, 1));
+    check(menu.ok().does == Does::nothing && menu.ok().does == Does::reset_all, "Reset all options stays the last row of Gameplay");
+
+    // a game with neither has no such row
+    Menu plain;
+    std::vector<std::string> problems;
+    plain.read_game_settings("free_camera | Free camera | off = Off | on = On\n", problems);
+    Screen p{plain, standard_values(plain)};
+    plain.open();
+    p.draw();
+    p.done(plain.move(0, 1));
+    p.done(plain.move(0, 1));
+    check(plain.ok().does == Does::nothing && plain.ok().does == Does::reset_all, "no cheats: no Cheats row");
+}
+
 void game_file() {
     Menu menu;
     std::vector<std::string> problems;
@@ -290,7 +342,8 @@ void pictures(const std::string &folder) {
     Menu menu;
     add_voices(menu);
     std::vector<std::string> problems;
-    menu.read_game_settings("texture_pack | Texture pack | off = Off | on = On\n", problems);
+    menu.read_game_settings("texture_pack | Texture pack | off = Off | on = On\ninfinite_health | Infinite health | off = Off | on = On\n", problems);
+    menu.unlocks = {{"Ultimate Armor X", "X's Ultimate Armor, for the game you start or load next, in Normal or Hard (not Easy)."}, {"Black Zero", ""}, {"White Axl", ""}};
     Screen s{menu, standard_values(menu)};
     s.values[Item::fps].value = "120";
     s.values[Item::scale].value = "3";
@@ -328,6 +381,20 @@ void pictures(const std::string &folder) {
     for (int i = 0; i < 3; ++i) s.done(menu.move(1, 0));
     s.done(menu.ok());
     s.write(folder + "/9-quit.ppm");
+    s.done(menu.back());
+    menu.tab(-1);  // Gameplay: the Cheats row and its page
+    s.values[Item::infinite_health].value = "on";
+    s.values.unlocked = {false, true, false};
+    s.values.unlock_reason = "Only while the title screen says Press Start.";
+    s.done(menu.move(0, 1));
+    s.write(folder + "/a-gameplay.ppm");
+    s.done(menu.ok());
+    s.write(folder + "/b-cheats.ppm");
+    s.done(menu.move(0, 1));
+    s.write(folder + "/c-unlock-dimmed.ppm");
+    s.values.unlock_reason.clear();
+    s.draw();
+    s.write(folder + "/d-unlock.ppm");
 }
 }  // namespace
 
@@ -336,6 +403,7 @@ int main(int argc, char **argv) {
     stepping();
     moving();
     pages();
+    cheats();
     game_file();
     mouse();
     sizes();

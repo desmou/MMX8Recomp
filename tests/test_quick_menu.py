@@ -1,6 +1,6 @@
 """Every setting is in all three places, with the same name, tab, choices and default: the launcher (consoles/ps2.json and
-release/game.json, through recomp_profile), the quick menu (host/quickmenu_table.inc, with this game's menu.txt and
-voices.txt) and RecompLauncher (recomplauncher.json). The rule: src/recomp-launcher/docs/RULES.md."""
+release/game.json, through recomp_profile), the quick menu (host/quickmenu_table.inc, with this game's menu.txt,
+voices.txt and cheats.txt) and RecompLauncher (recomplauncher.json). The rule: src/recomp-launcher/docs/RULES.md."""
 import json
 from pathlib import Path
 import re
@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "src/recomp-launcher/tools"))
 import package  # noqa: E402
 import recomp_profile  # noqa: E402
 
-TABS = ["gameplay", "controls", "display", "graphics", "audio", "interface", "accessibility"]  # docs/SETTINGS.md
+TABS = ["gameplay", "cheats", "controls", "display", "graphics", "audio", "interface", "accessibility"]  # docs/SETTINGS.md (cheats: the page Gameplay opens)
 STRING = r'"((?:[^"\\]|\\.)*)"'
 
 
@@ -35,6 +35,9 @@ def quick_menu():
             found[-1]["windows"] = True
         elif line == "GAME_SETTING()":
             found[-1]["game"] = True
+        elif line == "CHEAT()":
+            assert found[-1]["tab"] == "gameplay", found[-1]["name"]
+            found[-1]["tab"] = "cheats"
         else:
             assert not line or line.startswith(("//", "HALF_CHOICE(", "OTHER(")), line
     own = {}
@@ -72,7 +75,8 @@ class ThreePlaces(unittest.TestCase):
 
     def test_recomplauncher_has_the_launchers_settings(self):
         theirs = json.loads((ROOT / "recomplauncher.json").read_text(encoding="utf-8"))["settings"]
-        self.assertEqual([(s["group"].lower(), s["label"], s["id"]) for s in theirs], [(s["tab"], s["name"], s["id"]) for s in launcher()])
+        self.assertEqual([(s["group"].lower(), s["label"], s["id"]) for s in theirs], 
+                         [({"cheats": "gameplay"}.get(s["tab"], s["tab"]), s["name"], s["id"]) for s in launcher()])
         for s, ours in zip(theirs, launcher()):
             first, *choices = s["choices"]
             # (left alone, a setting is as the player has it; the window follows RecompLauncher's own mode)
@@ -87,6 +91,34 @@ class ThreePlaces(unittest.TestCase):
         self.assertIn('"$here/mmx8-menu.txt" > "$game/menu.txt"', (ROOT / "scripts/build_game.sh").read_text(encoding="utf-8"))
         self.assertIn("scripts/mmx8-menu.txt", package.SCRIPTS)
         self.assertIn('game_dir / "menu.txt"', (ROOT / package.VENDORED / "host/main.cpp").read_text(encoding="utf-8"))
+
+    def test_the_cheats_page(self):
+        # cheats.txt: where the health is, the screen that takes the codes, and the eight codes the README names, whose descriptions
+        # say that Easy gives nothing. What a cheat is called and its default: test_the_quick_menu_has_the_launchers_settings.
+        found = {}
+        for line in lines("scripts/mmx8-cheats.txt"):
+            what, *rest = [x.strip() for x in line.split("|")]
+            found.setdefault(what, []).append(rest)
+        self.assertEqual(set(found), {"infinite_health", "screen", "unlock"})
+        self.assertEqual([len(found["infinite_health"]), len(found["screen"])], [1, 1])
+        (health,) = found["infinite_health"]
+        places = [tuple(int(x, 16) for x in each.split()) for each in health]
+        self.assertEqual([(b - a) for a, b in places], [4, 4, 4])
+        self.assertEqual([b[0] - a[0] for a, b in zip(places, places[1:])], [0x210, 0x210])  # (a record for each character)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        flags = []
+        for name, buttons, taken, about in found["unlock"]:
+            self.assertIn(name, readme)
+            self.assertTrue(set(buttons.split()) <= {"up", "down", "left", "right", "cross", "circle", "square", "triangle",
+                                                     "l1", "r1", "l2", "r2", "l3", "r3"}, name)
+            self.assertIn("in Normal or Hard (not Easy)", about)
+            flags.append(taken)
+        self.assertEqual(sorted(flags), [f"{0x64C950 + n:08X}:1 1" for n in range(8)])
+        self.assertIn('"$here/mmx8-cheats.txt" > "$game/cheats.txt"', (ROOT / "scripts/build_game.sh").read_text(encoding="utf-8"))
+        self.assertIn("scripts/mmx8-cheats.txt", package.SCRIPTS)
+        self.assertIn('game_dir / "cheats.txt"', (ROOT / package.VENDORED / "host/main.cpp").read_text(encoding="utf-8"))
+        self.assertIn("std::atomic<bool> infinite_health{false};",
+                      (ROOT / package.VENDORED / "runtime/include/ps2/system.hpp").read_text(encoding="utf-8"))
 
     def test_keys_ini_describes_every_setting(self):
         text = (ROOT / "scripts/keys.ini").read_text(encoding="utf-8").splitlines()

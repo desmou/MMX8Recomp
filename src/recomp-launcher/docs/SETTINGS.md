@@ -25,6 +25,13 @@ order, after its command row.
 - A tab with nothing on it for a game is left out, in all three places. On this launcher today that means Audio and
   Accessibility, which show only when a game puts one of its own settings there.
 - Never give a game a tab of its own, rename a tab or change the order. A new kind of setting fits one of these tabs.
+- **Cheats** is a page opened from Gameplay, not a tab: a **Cheats…** button on the launcher's Gameplay tab, a
+  **Cheats >** row in the in-game menu. What makes a game easier than it was made goes there (infinite health, infinite
+  lives), never among a tab's own settings. A cheat is an ordinary setting, in all three places (RecompLauncher's under
+  the group Gameplay), and is off by default. A game with none has no such button or row. The launcher's page has room
+  for 6 (`OPENED` in `tools/recomp_profile.py`).
+- What a game unlocks for a secret button code is done once, so it is not a setting: only the in-game menu's Cheats page
+  offers it (`IN_GAME_MENU.md`).
 - When it is not clear where a setting goes, put it where a player would look for it first, whichever part of the
   program carries it out. The three easily confused tabs: **Display** decides how the game's image reaches the screen,
   **Graphics** how that image is made, **Interface** what information is drawn over it.
@@ -89,6 +96,7 @@ by the rules above and add it here.
 | Difficulty | Gameplay | Original / … | |
 | Game speed | Gameplay | … / Original / … | |
 | Free camera | Gameplay | | The camera counts as gameplay. |
+| Infinite health | Gameplay > Cheats | Off / On | Every hit is healed at once, to the character's own full health. The description says what still ends a life, such as a fall. Not "God mode", "Invincibility" (which is no hits at all). |
 
 ## Adding a setting
 

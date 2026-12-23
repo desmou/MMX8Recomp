@@ -24,6 +24,7 @@
   "texts": {
     "game": "The game saves to {system} memory cards in the Memory Cards folder, with your save states. F5 makes a quick save of the whole game and Shift+F5 loads it.",
     "during_play": "During play:  F10 menu  ·  F5 quick save  ·  Shift+F5 quick load  ·  F7 save states\nTab fast forward  ·  Alt+Enter full screen",
+    "cheats": "Cheats make the game easier, and are off by default.",
     "controls": "A controller works as soon as it is plugged in. Edit keys opens keybinds.ini, where each button of the {system} controller has its keys, for each player.",
     "controls_unlocked": "",
     "graphics_note": "",

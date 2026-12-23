@@ -30,8 +30,8 @@
     "label": "Download build tools and build the game from your disc",
     "keeps_copy": true,
     "done": [
-      "{data}/Installations/6ae6425000556bdb/SLUS-20960/ready",
-      "{data}/Installations/6ae6425000556bdb/SLUS-20960/games/mmx8/disc.iso"
+      "{data}/Installations/a2dcbc87d9713939/SLUS-20960/ready",
+      "{data}/Installations/a2dcbc87d9713939/SLUS-20960/games/mmx8/disc.iso"
     ]
   },
   "saves": ["{data}/Memory Cards/mmx8.ps2", "{data}/keys.ini"],
@@ -41,6 +41,18 @@
     "logs": [{"path": "{data}/logs"}]
   },
   "settings": [
+    {
+      "id": "infinite_health",
+      "label": "Infinite health",
+      "group": "Gameplay",
+      "help": "A cheat, off by default: every hit is healed at once. What ends a life at a stroke, such as a fall, still does. F1, then Gameplay and Cheats, switches it during play.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Off", "args": ["--infinite-health=off"]},
+        {"label": "On", "args": ["--infinite-health=on"]}
+      ]
+    },
     {
       "id": "stick_deadzone",
       "label": "Stick dead zone",

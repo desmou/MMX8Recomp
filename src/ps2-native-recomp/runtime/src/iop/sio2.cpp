@@ -923,6 +923,30 @@ int save_card_after_crash(const char **where) {
     return 1;
 }
 
+// A copy of the card file that stays: "<name>.backups/<name>.<tag>.ps2" (the ordinary backups are called <name>_<date>, and only those
+// are cleared away or put back). The card's newest writes go to the file first.
+CardCopy keep_card_copy(const char *tag, std::string &where, std::string &why) {
+#ifdef __EMSCRIPTEN__
+    (void)tag, (void)where, (void)why;
+    return CardCopy::nothing;
+#else
+    Card &c = g_card;
+    if (!c.present) return CardCopy::nothing;
+    write_card(false);
+    std::lock_guard<std::mutex> hold(c.lock);
+    std::vector<std::uint8_t> current;
+    std::string problem;
+    if (read_card_file(c.file, current, problem) != CardFile::good) return CardCopy::nothing;
+    const std::filesystem::path dir = backups_dir(c.file);
+    const std::filesystem::path target = dir / os::path(os::utf8(os::path(c.file).stem()) + "." + tag + ".ps2");
+    where = os::utf8(target);
+    if (exists(where)) return CardCopy::already;
+    std::error_code error;
+    std::filesystem::create_directories(dir, error);
+    return os::replace_file(where, current.data(), current.size(), &why) ? CardCopy::made : CardCopy::failed;
+#endif
+}
+
 // A copy of the card as the game sees it now: the file is written 50 frames after a change, so it can be behind. With wait false the
 // card is given up after a moment when a card command holds it (the report of a hanging game must not hang too).
 bool card_image(std::vector<std::uint8_t> &out, bool wait) {
@@ -1055,6 +1079,7 @@ namespace ps2 {
 void flush_memory_card(bool hurry) { iop::sio2::flush_cards_now(hurry); }
 
 bool memory_card_image(std::vector<std::uint8_t> &out, bool wait) { return iop::sio2::card_image(out, wait); }
+CardCopy keep_memory_card_copy(const char *tag, std::string &where, std::string &why) { return iop::sio2::keep_card_copy(tag, where, why); }
 
 // The crash path of the host (host/main.cpp declares it; see save_card_after_crash above for what it does and returns).
 int save_memory_card_after_crash(const char **where) { return iop::sio2::save_card_after_crash(where); }

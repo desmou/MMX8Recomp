@@ -4,9 +4,9 @@
 
 namespace launcher_view {
 // The sidebar's pages in order: Home, the settings tabs every recomp shares (a tab with nothing on it for a game is
-// left out), then Build & updates. Each page's command is Home + its place.
-enum class Page { Home, Gameplay, Controls, Display, Graphics, Audio, Interface, Accessibility, Build, All };
-enum Command { Home = 210, Gameplay, Controls, Display, Graphics, Audio, Interface, Accessibility, Build };
+// left out), then Build & updates; then Cheats, which a button on Gameplay opens. Each page's command is Home + its place.
+enum class Page { Home, Gameplay, Controls, Display, Graphics, Audio, Interface, Accessibility, Build, Cheats, All };
+enum Command { Home = 210, Gameplay, Controls, Display, Graphics, Audio, Interface, Accessibility, Build, Cheats };
 // The Controls page draws two device cards from y 132 to here; its settings start below them.
 inline constexpr int device_cards_bottom = 236;
 // Where the top of the Controls page ends: below the device cards, or below a game's table of its console's buttons.

@@ -58,7 +58,7 @@ struct Field {
 };
 std::vector<Field> fields;
 HWND change_folder, alternate_disc, automatic_updates;
-HWND display_hint, graphics_hint, interface_hint, audio_hint, accessibility_hint, game_hint, controls_hint;
+HWND display_hint, graphics_hint, interface_hint, audio_hint, accessibility_hint, game_hint, controls_hint, cheats_hint, cheats_button, cheats_back;
 HMENU options;
 HANDLE child = nullptr, setup_job = nullptr;
 bool preparing = false;
@@ -1067,6 +1067,7 @@ void refresh(const wchar_t* message = nullptr) {
                                           : wide(disc_added() ? game::commands::added_disc.note : game::commands::added_disc.missing).c_str());
     if (accessibility_hint) SetWindowTextW(accessibility_hint, locked ? L"Accessibility settings unlock after disc setup." : L"");
     SetWindowTextW(game_hint, locked ? L"Gameplay settings unlock after disc setup." : L"");
+    if (cheats_hint) SetWindowTextW(cheats_hint, locked ? L"Cheats unlock after disc setup." : GAME_TEXT_CHEATS_W);
     SetWindowTextW(controls_hint, locked ? L"Complete disc setup to edit your keys." : GAME_TEXT_CONTROLS_UNLOCKED_W);
     view::set_install_state(installed && disc, current, standalone, portable);
 }
@@ -1168,7 +1169,12 @@ void build_progress(bool failed = false) {
 }
 
 void show_page(int command) {
-    if (command >= view::Home && command <= view::Build) view::change_page(static_cast<Page>(command - view::Home));
+    if (command < view::Home || command > view::Cheats || (command == view::Cheats && !cheats_back)) return;
+    const bool from_cheats = view::current_page() == Page::Cheats;
+    view::change_page(static_cast<Page>(command - view::Home));
+    // (the button that was pressed is on the other page now)
+    if (command == view::Cheats) SetFocus(cheats_back);
+    else if (from_cheats && command == view::Gameplay) SetFocus(cheats_button);
 }
 // Whether a tab has any of the game's settings (a tab with none is left out of the sidebar, but the first three).
 bool has_settings(Page page) {
@@ -1261,6 +1267,11 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             const int gameplay_top = settings_page(Page::Gameplay, 125);
             view::label(Page::Gameplay, GAME_TEXT_GAME_W, 376, gameplay_top + 7, 548, 62);
             saves_button = view::button(Page::Gameplay, L"Open saves folder", 123, 375, gameplay_top + 81, 222, 38);
+            if (has_settings(Page::Cheats)) {
+                cheats_button = view::button(Page::Gameplay, L"Cheats…", view::Cheats, 609, gameplay_top + 81, 222, 38);
+                cheats_hint = note(Page::Cheats, settings_page(Page::Cheats, 125) + 3, 436);
+                cheats_back = view::button(Page::Cheats, L"Back to Gameplay", 124, 375, 442, 222, 38);
+            }
             view::label(Page::Gameplay, GAME_TEXT_DURING_PLAY_W, 376, gameplay_top + 143, 562, 62);
             game_hint = view::label(Page::Gameplay, L"", 376, 421, 548, 35);
 
@@ -1363,8 +1374,12 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
             break;
         case WM_COMMAND:
-            if (LOWORD(wp) >= view::Home && LOWORD(wp) <= view::Build) {
+            if (LOWORD(wp) >= view::Home && LOWORD(wp) <= view::Cheats) {
                 show_page(LOWORD(wp));
+                return 0;
+            }
+            if (LOWORD(wp) == 124 || (LOWORD(wp) == IDCANCEL && view::current_page() == Page::Cheats)) {
+                show_page(view::Gameplay);
                 return 0;
             }
             if (LOWORD(wp) == IDCANCEL && view::current_page() != Page::Home) {

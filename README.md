@@ -107,7 +107,11 @@ With the game and launcher closed, back up `Memory Cards\mmx8.ps2`, `keys.ini` a
 
 ## Display and graphics
 
-Choose the settings in the launcher's **Display**, **Graphics**, **Audio** and **Interface** pages, or press **F1** during play to open the quick menu over the paused game. It has the same settings on the same tabs, and both write the same lines of `keys.ini`.
+Choose the settings in the launcher's **Gameplay**, **Display**, **Graphics**, **Audio** and **Interface** pages, or press **F1** during play to open the quick menu over the paused game. It has the same settings on the same tabs, and both write the same lines of `keys.ini`.
+
+**Gameplay**: how the game plays.
+
+- **Cheats** opens a page of its own, with **Infinite health** and, during play, the game's secret codes. See [Cheats](#cheats) below.
 
 **Display**: how the picture reaches your screen.
 
@@ -135,6 +139,17 @@ Choose the settings in the launcher's **Display**, **Graphics**, **Audio** and *
 
 On a laptop with two graphics chips, the game asks Windows for the faster one.
 
+### Cheats
+
+Cheats are off when you first install. They are in the launcher under **Gameplay → Cheats…**, and during play under **F1**, **Gameplay → Cheats**.
+
+- **Infinite health** heals every hit at once. What ends a life at a stroke, such as a fall, still does. It switches at any time.
+- **Unlock …** enters one of the game's own secret button codes for you: Ultimate Armor X, Black Zero, White Axl, the Sigma Blade, the navigators Alia, Layer and Pallette to play as, and the fight against Cut Man. These are in the quick menu only, and work while the title screen says **Press Start**. A message says whether the game took the code.
+
+The game gives what a code unlocks to the next game you start, in Normal or Hard; it gives nothing in Easy. If you then save, it is on your memory card too. The memory card is copied before the first unlock, to `Memory Cards\mmx8.backups\mmx8.before-unlocks.ps2` in the player data folder, and that copy is never replaced.
+
+Testing covered Infinite health with X and Axl in the opening stage and its boss, and the eight codes with new games in all three difficulties. The game's program gives the unlocks to a loaded save as well, but that has not been tried.
+
 ### Widescreen
 
 Widescreen is off when you first install. With it on, the game's 3D view is widened so each stage shows more at the sides, and nothing is stretched. It switches without rebuilding the game, so you can turn it on and off at any time.
@@ -142,7 +157,7 @@ Widescreen is off when you first install. With it on, the game's 3D view is wide
 - The status bars move out to the sides, each the same distance from its edge of the screen as in 4:3: your life and weapon gauges, the ride armor's gauge and the combo counter on the left; the metal counter, a boss's life gauge, the stage timer and the loading screen's ACCESS sign on the right. The corner panels of the weapon get screen go to their corners.
 - The message window, character portraits, a boss's name as it is brought in and the menus keep their own shape, in the middle of the wider picture.
 - Screens with no 3D, such as the title screen and the main menus, and the opening films are shown 4:3 with black bars at the sides.
-- Testing covered the opening, the title screen, the menus, the first stages, conversations, bosses and their introductions, the weapon get screen, the timed Troia Base stage and a ride armor. Later stages and the ending have not been checked in widescreen. If a scene looks wrong, switch **Picture shape** back to 4:3 and please report the stage and what you saw.
+- Testing covered the opening, the title screen, the menus, the first stages, conversations, bosses and their introductions, the weapon get screen, the timed Troia Base stage and a ride armor. Later stages and the ending have not been checked in widescreen. If a scene looks wrong, switch **Aspect ratio** back to Original (4:3) and please report the stage and what you saw.
 
 The widened view comes from nemesis2000's widescreen patch in PCSX2's community collection, built into the game as three instructions that switch on and off (`scripts/mmx8-widescreen.txt`).
 
@@ -206,7 +221,7 @@ A controller works as soon as it is plugged in; its buttons are those of the Pla
 
 Press **F1** and choose **Controls → Keyboard keys** to see or change them during play, or use **Controls → Edit keys…** in the launcher to open `keys.ini`. The function keys belong to the program: **F1** quick menu, **F2** next scaling filter, **F5** quick save, **F8** quick load, **F9** problem report, **F11** or **Alt+Enter** fullscreen. On a controller, hold Select and press Start for the quick menu.
 
-In the quick menu, the arrow keys or the D-pad move and change a value, **Enter** or Cross is OK, **Q** and **E** or L1 and R1 change the tab, **Del** or Square puts a setting back to its default, and **Backspace** or Circle goes back. **F1**, **Esc** or Select and Start together close it. The mouse works too. **Gameplay → Reset all options** puts every setting back; your keys stay.
+In the quick menu, the arrow keys or the D-pad move and change a value, **Enter** or Cross is OK, **Q** and **E** or L1 and R1 change the tab, **Del** or Square puts a setting back to its default, and **Backspace** or Circle goes back. **F1**, **Esc** or Select and Start together close it. The mouse works too. **Gameplay → Reset all options** puts every setting back and turns the cheats off; your keys stay.
 
 ## Known limitations
 

@@ -10,8 +10,8 @@ struct SDL_Renderer;
 struct SDL_Window;
 
 namespace linux_view {
-// In the Windows view's order: a setting's page in the settings table is this number.
-enum class Page { Home, Gameplay, Controls, Display, Graphics, Audio, Interface, Accessibility, Build };
+// In the Windows view's order: a setting's page in the settings table is this number. Gameplay opens Cheats.
+enum class Page { Home, Gameplay, Controls, Display, Graphics, Audio, Interface, Accessibility, Build, Cheats };
 // The Controls page draws two device cards from y 132 to here; its settings start below them.
 inline constexpr int device_cards_bottom = 236;
 // Where the top of the Controls page ends: below the device cards, or below a game's table of its console's buttons.

@@ -24,6 +24,7 @@
   "texts": {
     "game": "The game saves to the Saturn's backup memory (saves/backup.bin), with your save states beside it. F5 saves a state and F9 loads it.",
     "during_play": "During play:  Esc menu  ·  F5 save state  ·  F9 load state  ·  F12 picture  ·  P pause\nF11 or Alt+Enter full screen",
+    "cheats": "Cheats make the game easier, and are off by default.",
     "controls": "A controller works as soon as it is plugged in. The keys and the controller's buttons are set in the game's own menu: press Esc while playing.",
     "controls_unlocked": "",
     "graphics_note": "The game's menu (Esc during play) has these settings too.",

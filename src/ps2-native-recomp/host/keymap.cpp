@@ -336,6 +336,13 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             else bad("free_camera is on or off, ignored");
             continue;
         }
+        if (name == "infinitehealth") {
+            const std::string v = squash(value);
+            if (v == "on" || v == "1" || v == "yes") config.infinite_health = 1;
+            else if (v == "off" || v == "0" || v == "no") config.infinite_health = 0;
+            else bad("infinite_health is on or off, ignored");
+            continue;
+        }
         if (name == "texturepack") {
             const std::string v = squash(value);
             if (v == "on" || v == "1" || v == "yes") config.texture_pack = 1;
@@ -536,6 +543,9 @@ std::string default_file_text() {
         "# the game's moves follow it where the build says how (R3 puts the game's camera back); off keeps the game's own camera and\n"
         "# right stick. The quick menu (F1) switches it while you play and writes it here. --no-free-camera wins over on.\n"
         "# free_camera = off\n"
+        "\n# Infinite health, a cheat (off by default): on heals every hit at once, in a game that has it. What ends a life at a stroke, such as\n"
+        "# a fall, still does. The quick menu (F1, Gameplay > Cheats) switches it while you play and writes it here.\n"
+        "# infinite_health = off\n"
         "\n# Texture pack: on (the default) draws the pictures of the folder named textures, beside this file, in place of the game's\n"
         "# textures: a pack made for PCSX2 (.dds or .png files under their PCSX2 names, also in folders inside it). The folder is read\n"
         "# when the game starts; without one nothing changes. off keeps the game's own textures. The quick menu (F1) switches it while\n"

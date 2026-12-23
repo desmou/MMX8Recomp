@@ -116,7 +116,7 @@ class Manifest(unittest.TestCase):
         self.assertEqual(package.GAME["memory_card"], "mmx8.ps2")
         # RecompLauncher offers every setting the launchers have.
         self.assertEqual([s["id"] for s in self.profile["settings"]],
-                         ["stick_deadzone", "window", "fps", "aspect", "vsync", "hdr", "hdr_paper_white", "hdr_peak",
+                         ["infinite_health", "stick_deadzone", "window", "fps", "aspect", "vsync", "hdr", "hdr_paper_white", "hdr_peak",
                           "scale", "look", "sharp_2d", "texture_pack", "voices", "fps_counter", "button_prompts"])
         self.assertEqual({s["id"] for s in self.profile["settings"]}, {s["name"] for s in recomp_profile.settings()})
         # The game has no ultrawide picture: 4:3 or 16:9.
@@ -126,8 +126,8 @@ class Manifest(unittest.TestCase):
         self.assertEqual([c["args"] for c in aspect["choices"]], [[], ["--aspect=4:3"], ["--aspect=16:9"]])
 
     def test_texture_pack_in_all_three_places(self):
-        # The game's one setting of its own: the same name, choices and default in the launcher, RecompLauncher and the quick menu.
-        (option,) = package.GAME["options"]
+        # The same name, choices and default in the launcher, RecompLauncher and the quick menu.
+        option = package.GAME["options"][0]
         self.assertEqual((option["name"], option["label"], option["page"], option["default"]), ("texture_pack", "Texture pack", "Graphics", "on"))
         self.assertEqual(option["choices"], [["off", "Off"], ["on", "On"]])
         (setting,) = [s for s in self.profile["settings"] if s["id"] == "texture_pack"]
@@ -193,9 +193,9 @@ class LauncherSources(unittest.TestCase):
         self.assertEqual((profile["app"], profile["serial"], profile["files"], profile["id"]),
                          ("Mega Man X8 Recomp", "SLUS-20960", "Mega-Man-X8-Recomp", "mega-man-x8-recomp"))
         self.assertEqual((profile["game_dir"], profile["build_dir"]), ("games/mmx8", "build/native-mmx8"))
-        # The game draws whole 448-line pictures, has no ultrawide picture and one setting of its own.
+        # The game draws whole 448-line pictures, has no ultrawide picture and these settings of its own.
         self.assertEqual((profile["picture"]["lines"], profile["picture"]["ultrawide"]), (448, False))
-        self.assertEqual([o["name"] for o in profile["options"]], ["texture_pack"])
+        self.assertEqual([o["name"] for o in profile["options"]], ["texture_pack", "infinite_health"])
 
     def test_default_keys_describe_the_newer_settings(self):
         text = (ROOT / "scripts/keys.ini").read_text(encoding="utf-8")

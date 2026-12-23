@@ -13,6 +13,7 @@
 #include "iop/sio2.hpp"
 #include "iop/spu2.hpp"
 #include "ipu/ipu.hpp"
+#include "ps2/cheats.hpp"
 #include "ps2/crash.hpp"
 #include "ps2/disc.hpp"
 #include "ps2/ee_live.hpp"
@@ -281,6 +282,17 @@ void latch_pads() {
         apply = g_pad_dirty;
         g_pad_dirty = 0;
     }
+    static bool entering = false;  // a button code of the game is being pressed (cheats.hpp): the player's own controller waits
+    if (std::uint16_t buttons = 0; cheats::press(buttons)) {
+        pads[0] = PadSample{};
+        pads[0].connected = true;
+        pads[0].buttons = buttons;
+        entering = true;
+        apply |= 1u;
+    } else if (entering) {
+        entering = false;
+        apply |= 1u;
+    }
     quick::pads_hook(pads, apply);
     g_pad_taken = pads[0];
     for (int p = 0; p < pad_count(); ++p) {
@@ -487,6 +499,7 @@ void vblank() {
     latch_pads();
     quick::frame_check();
     apply_patches(false);
+    if (!g_other_program) cheats::frame();
     track_words();
     ee::live::frame_tick();   // code windows that settled are translated in the background, finished libraries come in here (docs/gvz.md)
     path1_vblank_fence();
@@ -971,6 +984,7 @@ int replay_status() { return 0; }
 void record_begin_run() {}
 void quick_request(QuickKey) {}
 bool quick_notice(QuickNotice &) { return false; }
+void quick_tell(const std::string &, int) {}
 void quick_watchdog() {}
 std::string quick_folder(const char *) { return {}; }
 std::string quick_newest_state() { return {}; }

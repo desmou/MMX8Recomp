@@ -74,13 +74,18 @@ TRANSLUCENT = ("hero_from", "hero_to", "hero_dots", "hero_grid", "hero_rows", "h
 # has room for below the console's settings. Display is full; Audio and Accessibility show only when a game puts a
 # setting on them.
 PAGES = {"Gameplay": 2, "Controls": 2, "Display": 0, "Graphics": 3, "Audio": 6, "Interface": 4, "Accessibility": 6}
+# The page opened from a tab (Gameplay's Cheats… button) rather than from the sidebar, and how many settings it has room
+# for: what makes a game easier, each off by default.
+OPENED = {"Cheats": 6}
 CONSOLE_NAMES = ("ps2", "ps1", "saturn")
 # The pages settings can be on, numbered as core::Page and launcher_view::Page number them.
-PAGE_NUMBERS = {"gameplay": 1, "controls": 2, "display": 3, "graphics": 4, "audio": 5, "interface": 6, "accessibility": 7}
+PAGE_NUMBERS = {"gameplay": 1, "controls": 2, "display": 3, "graphics": 4, "audio": 5, "interface": 6, "accessibility": 7,
+                "cheats": 9}  # (8: Build & updates)
 # How many settings each tab has room for (42 apart from y 125, above its note; 36 apart for eight, 34 for nine, which
 # leaves Display's note three lines); Controls' start below its cards or table, and go four across where one under
 # another would leave its note no room.
-PAGE_ROWS = {"gameplay": 2, "controls": 4, "display": 9, "graphics": 8, "audio": 8, "interface": 8, "accessibility": 8}
+PAGE_ROWS = {"gameplay": 2, "controls": 4, "display": 9, "graphics": 8, "audio": 8, "interface": 8, "accessibility": 8,
+             "cheats": 6}
 # The kinds of shape the Home picture and the emblem are lists of (art.picture, art.emblem.items): each item's keys, and
 # its number in the launchers' Item.kind.
 ITEMS = {"gradient": ({"box", "from", "to", "angle"}, {"fill"}, 0), "dots": ({"x", "y", "size", "color"}, set(), 1),
@@ -391,9 +396,11 @@ def check(profile):
             raise ValueError(f"{PROFILE}: {where} needs name, label, page, default and choices (menu is optional)")
         _text(option["name"], f"{where}.name", r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
         _text(option["label"], f"{where}.label")
-        if option["name"] in seen or option["page"] not in PAGES or option["default"] not in ("on", "off"):
+        if option["name"] in seen or option["page"] not in {**PAGES, **OPENED} or option["default"] not in ("on", "off"):
             raise ValueError(f"{PROFILE}: {where} repeats a name, or its page or default is not one the launcher has")
         seen.add(option["name"])
+        if option["page"] == "Cheats" and option["default"] != "off":
+            raise ValueError(f"{PROFILE}: {where} is a cheat, which is off by default")
         choices = option["choices"]
         if (not isinstance(choices, list) or len(choices) != 2 or any(not isinstance(c, list) or len(c) != 2 for c in choices)
                 or sorted(c[0] for c in choices) != ["off", "on"]):
@@ -402,7 +409,7 @@ def check(profile):
             _text(label, f"{where}.choices")
         if "menu" in option:
             _text(option["menu"], f"{where}.menu")
-    for page, room in PAGES.items():
+    for page, room in {**PAGES, **OPENED}.items():
         if sum(o["page"] == page for o in options) > room:
             raise ValueError(f"{PROFILE}: the {page} page has room for {room} of the game's own settings"
                              + (" (a setting of the picture goes on Graphics)" if page == "Display" else ""))

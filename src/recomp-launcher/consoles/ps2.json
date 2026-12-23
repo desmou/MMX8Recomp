@@ -24,6 +24,7 @@
   "texts": {
     "game": "The game saves to a {system} memory card file. F5 makes a quick save of the whole game and F8 loads it.",
     "during_play": "During play:  F1 quick menu  ·  F2 next scaling filter  ·  F5 quick save  ·  F8 quick load\nF9 problem report  ·  F11 or Alt+Enter full screen",
+    "cheats": "Cheats make the game easier, and are off by default. During play: F1, then Gameplay, then Cheats.",
     "controls": "A controller works as soon as it is plugged in. Edit keys opens keys.ini, where each button of the game's controller has its keys and mouse buttons.",
     "controls_unlocked": "Or during play: F1, then Controls.",
     "graphics_note": "During play, F1 opens the quick menu with the same settings.",

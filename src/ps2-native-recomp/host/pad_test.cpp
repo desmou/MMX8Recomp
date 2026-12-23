@@ -233,11 +233,21 @@ int main() {
     // until it is closed, and pressing Guide again closes it
     check(buttons(poll_state(0)) == 0, "Guide/Xbox/PS button: no PS2 button (it has none; it opens the quick menu)");
     button(0, SDL_CONTROLLER_BUTTON_GUIDE, false);
-    button(0, SDL_CONTROLLER_BUTTON_A, true);
+    // (SDL keeps Guide down for at least 250 ms and passes over a press in that time)
+    const auto guide_up = [] {
+        SDL_Delay(300);
+        pump();
+    };
+    guide_up();
+    button(0, SDL_CONTROLLER_BUTTON_Y, true);
     check(buttons(poll_state(0)) == 0, "quick menu open: the game gets no button");
-    button(0, SDL_CONTROLLER_BUTTON_A, false);
+    button(0, SDL_CONTROLLER_BUTTON_Y, false);
     button(0, SDL_CONTROLLER_BUTTON_GUIDE, true);
     button(0, SDL_CONTROLLER_BUTTON_GUIDE, false);
+    guide_up();
+    button(0, SDL_CONTROLLER_BUTTON_Y, true);
+    check(buttons(poll_state(0)) == (1u << 12), "Guide closes the quick menu again");
+    button(0, SDL_CONTROLLER_BUTTON_Y, false);
 
     // The two-button shortcut also works on controllers without a Guide button.
     button(0, SDL_CONTROLLER_BUTTON_BACK, true);
@@ -255,6 +265,38 @@ int main() {
     button(0, SDL_CONTROLLER_BUTTON_Y, true);
     check(buttons(poll_state(0)) == (1u << 12), "Select then Start resumes input on the original port");
     button(0, SDL_CONTROLLER_BUTTON_Y, false);
+
+    // In the menu: Start or Select alone does nothing; Circle closes it from the top; the tab buttons and Square leave it open.
+    const auto press = [&](SDL_GameControllerButton b) {
+        button(0, b, true);
+        button(0, b, false);
+        if (b == SDL_CONTROLLER_BUTTON_GUIDE) guide_up();
+    };
+    const auto open = [&] {  // the game gets Triangle only while the menu is closed
+        button(0, SDL_CONTROLLER_BUTTON_Y, true);
+        const bool held = buttons(poll_state(0)) == 0;
+        button(0, SDL_CONTROLLER_BUTTON_Y, false);
+        return held;
+    };
+    press(SDL_CONTROLLER_BUTTON_GUIDE);
+    press(SDL_CONTROLLER_BUTTON_START);
+    check(open(), "Start alone leaves the quick menu open");
+    press(SDL_CONTROLLER_BUTTON_BACK);
+    check(open(), "Select alone leaves it open");
+    SDL_Delay(120);  // (a Select that was let go counts as pressed for 80 ms)
+    pump();
+    for (const SDL_GameControllerButton b : {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, SDL_CONTROLLER_BUTTON_X}) press(b);
+    check(open(), "L1, R1 and Square leave it open");
+    press(SDL_CONTROLLER_BUTTON_B);
+    check(!open(), "Circle closes it from the top");
+    press(SDL_CONTROLLER_BUTTON_GUIDE);
+    press(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);  // Controls
+    press(SDL_CONTROLLER_BUTTON_DPAD_DOWN);      // Keyboard keys
+    press(SDL_CONTROLLER_BUTTON_A);              // its page
+    press(SDL_CONTROLLER_BUTTON_B);
+    check(open(), "Circle goes back from a page first");
+    press(SDL_CONTROLLER_BUTTON_B);
+    check(!open(), "and then closes the menu");
 
     std::printf("triggers (L2, R2) with pressure\n");
     for (const auto &[sdl, name, bit, index] : {std::tuple{SDL_CONTROLLER_AXIS_TRIGGERLEFT, "LT -> L2", 8, 19}, std::tuple{SDL_CONTROLLER_AXIS_TRIGGERRIGHT, "RT -> R2", 9, 20}}) {

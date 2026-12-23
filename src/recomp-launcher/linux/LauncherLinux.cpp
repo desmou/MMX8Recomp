@@ -1312,9 +1312,11 @@ void frame(SDL_Renderer* renderer, float width, float height) {
     nav.emplace_back(Page::Build, "Build & updates");
     const int step = std::min(37, (518 - 300) / static_cast<int>(nav.size()));
     for (size_t i = 0; i < nav.size(); ++i)
-        if (view::button(nav[i].second, 28, 300 + step * int(i), 265, step - 3, Look::Nav, true, page == nav[i].first))
+        if (view::button(nav[i].second, 28, 300 + step * int(i), 265, step - 3, Look::Nav, true,
+                         page == nav[i].first || (page == Page::Cheats && nav[i].first == Page::Gameplay)))
             page = nav[i].first;
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape) && page != Page::Home && !closing && !asking_place) page = Page::Home;
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape) && page != Page::Home && !closing && !asking_place)
+        page = page == Page::Cheats ? Page::Gameplay : Page::Home;
 
     const bool locked = settings_locked(), fields_on = idle && !locked;
     // Each tab's settings start under its heading, one row every 42; its note fills the page below them.
@@ -1347,8 +1349,13 @@ void frame(SDL_Renderer* renderer, float width, float height) {
                 fs::create_directories(saves);
                 bundle::open_outside(saves.string());
             });
+        if (has_settings(Page::Cheats) && view::button("Cheats\xE2\x80\xA6", 609, top + 81, 222, 38, Look::Plain)) page = Page::Cheats;
         view::label(game::art::text_during_play, 376, top + 143, 571, 62);  // (to the rule's end: Inter is wider than Segoe UI)
         if (locked) view::label("Gameplay settings unlock after disc setup.", 376, 421, 548, 35);
+    } else if (page == Page::Cheats) {
+        const int hint = settings_rows(Page::Cheats, 125, fields_on) + 3;
+        view::label(locked ? "Cheats unlock after disc setup." : game::art::text_cheats, 376, hint, 562, 436 - hint);
+        if (view::button("Back to Gameplay", 375, 442, 222, 38, Look::Plain)) page = Page::Gameplay;
     } else if (page == Page::Controls) {
         // below the device cards, or the table of the console's buttons
         const bool keys = !game::commands::keys_file.empty();
@@ -1496,7 +1503,7 @@ int screenshots(const std::vector<std::string>& args) {
     const std::pair<Page, const char*> pages[] = {{Page::Home, "home"},       {Page::Gameplay, "gameplay"}, {Page::Controls, "controls"},
                                                   {Page::Display, "display"}, {Page::Graphics, "graphics"}, {Page::Audio, "audio"},
                                                   {Page::Interface, "interface"}, {Page::Accessibility, "accessibility"},
-                                                  {Page::Build, "build"}};
+                                                  {Page::Build, "build"}, {Page::Cheats, "cheats"}};
     int result = 0;
     for (const auto& [shown, name] : pages) {
         if (!shown_tab(shown)) continue;

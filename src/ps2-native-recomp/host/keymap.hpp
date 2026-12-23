@@ -40,6 +40,7 @@ struct Config {
     int widescreen = -1;       // the aspect ratio: 1 16:9, 0 4:3, 2 ultrawide, -1 when the file has no 'widescreen' line
     int motion_blur = -1;      // motion blur: 1 on, 0 off, -1 when the file has no 'motion_blur' line
     int free_camera = -1;      // the right stick's free camera (where the game's build hooks it): 1 on, 0 off, -1 when the file has no line
+    int infinite_health = -1;  // infinite health (where the game's cheats.txt knows how): 1 on, 0 off, -1 when the file has no 'infinite_health' line
     int texture_pack = -1;     // the pictures of the "textures" folder in place of the game's textures: 1 on, 0 off, -1 when the file has no 'texture_pack' line
     std::string voices;        // the language of the voices as voices_word writes it, "" when the file has no 'voices' line
     int stick_deadzone = 0;    // percent (0 to 50) of a controller stick's push that counts as no push, before the game's own dead zone

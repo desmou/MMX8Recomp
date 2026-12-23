@@ -74,8 +74,8 @@ def example():
 
 
 def with_other_tabs():
-    """The other shape: settings on Gameplay, Graphics, Audio and Accessibility (the last two tabs show only then), none
-    on Controls, a note under Graphics, ultrawide offered, and a mod setup also builds."""
+    """The other shape: settings on Gameplay, Graphics, Audio and Accessibility (the last two tabs show only then) and a
+    cheat on the page Gameplay opens, none on Controls, a note under Graphics, ultrawide offered, and a mod setup also builds."""
     profile = example()
     profile["picture"]["ultrawide"] = True
     profile["editions"] = [{"id": "hard20", "name": "Hard Mode 2.0", "folder": "Hard Mode", "memory_card": "exq_hard.ps2"}]
@@ -83,7 +83,8 @@ def with_other_tabs():
     def option(name, label, page):
         return {"name": name, "label": label, "page": page, "default": "on", "choices": [["on", "On"], ["off", "Off"]]}
     profile["options"] = [option("soft_picture", "Soft picture", "Graphics"), option("skip_intro", "Skip intro", "Gameplay"),
-                          option("loud_music", "Loud music", "Audio"), option("big_text", "Big text", "Accessibility")]
+                          option("loud_music", "Loud music", "Audio"), option("big_text", "Big text", "Accessibility"),
+                          {**option("endless_hearts", "Endless hearts", "Cheats"), "default": "off"}]
     return profile
 
 
@@ -511,6 +512,29 @@ class Profile(unittest.TestCase):
             self.assertIn(line, plain)
 
 
+class Cheats(unittest.TestCase):
+    """Cheats, the page Gameplay opens: a game's option there, off by default, no more than the page has room for."""
+
+    def with_cheats(self, count, default="off"):
+        profile = without_options()
+        profile["options"] = [{"name": f"cheat_{n}", "label": f"Cheat {n}", "page": "Cheats", "default": default,
+                               "choices": [["off", "Off"], ["on", "On"]]} for n in range(count)]
+        return profile
+
+    def test_a_cheat_is_a_setting_on_the_page_gameplay_opens(self):
+        profile = recomp_profile.check(self.with_cheats(recomp_profile.OPENED["Cheats"]))
+        cheats = [s for s in recomp_profile.settings(profile) if s["page"] == "cheats"]
+        self.assertEqual([(s["slot"], s["default"]) for s in cheats], [(n, "off") for n in range(6)])
+        table = recomp_profile.settings_header(profile).decode("utf-8")
+        self.assertIn(f"core::Page({recomp_profile.PAGE_NUMBERS['cheats']})", table)
+        self.assertIn("launcher_view::Page::Cheats", recomp_profile.header(profile).decode("utf-8"))
+
+    def test_a_cheat_is_off_by_default_and_the_page_has_an_end(self):
+        for profile in (self.with_cheats(1, "on"), self.with_cheats(recomp_profile.OPENED["Cheats"] + 1)):
+            with self.assertRaises(ValueError):
+                recomp_profile.check(profile)
+
+
 class Sources(unittest.TestCase):
     def test_the_settings_guide_names_the_launchers_tabs_in_order_with_their_room(self):
         # docs/SETTINGS.md's tab table, the profile's PAGES and PAGE_NUMBERS, and the pages of core and both windows
@@ -521,12 +545,16 @@ class Sources(unittest.TestCase):
         documented = {row[0]: int(row[-1]) for row in rows[2:]}  # under the heading and its rule
         self.assertEqual(list(documented), list(recomp_profile.PAGES))
         self.assertEqual(documented, recomp_profile.PAGES)
-        self.assertEqual(list(recomp_profile.PAGE_NUMBERS), [p.lower() for p in recomp_profile.PAGES])
-        self.assertEqual(list(recomp_profile.PAGE_NUMBERS.values()), list(range(1, len(recomp_profile.PAGES) + 1)))
+        # (after the tabs comes Build & updates, then the page a tab opens)
+        tabs, opened = list(recomp_profile.PAGES), list(recomp_profile.OPENED)
+        self.assertEqual(list(recomp_profile.PAGE_NUMBERS), [p.lower() for p in tabs + opened])
+        self.assertEqual(list(recomp_profile.PAGE_NUMBERS.values()),
+                         [*range(1, len(tabs) + 1), *range(len(tabs) + 2, len(tabs) + 2 + len(opened))])
+        self.assertIn(f"for {recomp_profile.OPENED['Cheats']} (`OPENED` in", guide)
         self.assertEqual(set(recomp_profile.PAGE_ROWS), set(recomp_profile.PAGE_NUMBERS))
-        for path, pattern, ends in (("windows/LauncherView.h", r"enum class Page \{([^}]*)\}", ["Build", "All"]),
-                                    ("linux/LinuxView.h", r"enum class Page \{([^}]*)\}", ["Build"]),
-                                    ("core/settings.h", r"enum Page : int \{([^}]*)\}", ["Build"])):
+        for path, pattern, ends in (("windows/LauncherView.h", r"enum class Page \{([^}]*)\}", ["Build", *opened, "All"]),
+                                    ("linux/LinuxView.h", r"enum class Page \{([^}]*)\}", ["Build", *opened]),
+                                    ("core/settings.h", r"enum Page : int \{([^}]*)\}", ["Build", *opened])):
             enum = re.search(pattern, (ROOT / path).read_text(encoding="utf-8")).group(1)
             self.assertEqual([p.strip() for p in enum.split(",")], ["Home", *recomp_profile.PAGES, *ends], path)
 

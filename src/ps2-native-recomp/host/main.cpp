@@ -1,4 +1,5 @@
 #include "crash.hpp"
+#include "ps2/cheats.hpp"
 #include "ps2/crash.hpp"
 #include "ps2/disc.hpp"
 #include "ps2/disc_bundle.hpp"
@@ -124,7 +125,7 @@ int usage() {
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n] [--frame-at n]...\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
                  "              [--save-state frame:file]... [--load-state file|newest] [--quick-dir dir] [--widescreen] [--ultrawide] [--screen-aspect w:h]\n"
-                 "              [--no-motion-blur] [--no-texture-pack] [--voices language] [--free-camera] [--no-free-camera] [--patches file]\n"
+                 "              [--no-motion-blur] [--no-texture-pack] [--voices language] [--free-camera] [--no-free-camera] [--infinite-health] [--patches file]\n"
                  "              [--record file] [--no-record] [--replay file [--replay-continue]] [--rtc seconds] [--game-dir dir]\n");
     return 2;
 }
@@ -921,6 +922,7 @@ int main(int argc, char **argv) {
         else if (a == "--no-motion-blur") ps2::g_options.motion_blur = false;
         else if (a == "--no-texture-pack") ps2::g_options.texture_pack = false;
         else if (a == "--voices" && i + 1 < argc) voices_given = argv[++i];
+        else if (a == "--infinite-health") ps2::g_options.infinite_health = true;
         else if (a == "--free-camera") ps2::g_options.free_camera = true;
         else if (a == "--no-free-camera") ps2::g_options.free_camera = false, ps2::g_options.free_camera_off = true;
         else if (a == "--language" && i + 1 < argc) {
@@ -1023,6 +1025,7 @@ int main(int argc, char **argv) {
     if (!game_dir.empty()) ps2::load_aspect_words(ps2::os::utf8(game_dir / "widescreen-data.txt"));
     if (!game_dir.empty()) ps2::disc::load_settings(ps2::os::utf8(game_dir / "disc.txt"));
     if (!game_dir.empty() && !choose_voices(ps2::os::utf8(game_dir / "voices.txt"), voices_given)) return 2;
+    if (!game_dir.empty()) ps2::cheats::load(ps2::os::utf8(game_dir / "cheats.txt"));
     const std::filesystem::path data_dir = game_dir.empty() ? program_file.parent_path() : game_dir;
 
 #ifdef PS2_WINDOW

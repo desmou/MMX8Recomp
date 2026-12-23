@@ -49,9 +49,21 @@ the launcher's build page are not in the menu.
   "used when the game next starts".
 - A setting that cannot work now (HDR on a screen in SDR) stays in its place, dimmed, with the reason.
 - A long list (keys, discs, save slots) is a page: a row ending in **>**. The page shows where it is ("Controls >
-  Keyboard keys"), and Back returns from it. Use no other pages.
+  Keyboard keys"), and Back returns from it. The Cheats page is the only other one.
 - The keys pages are on Controls: **Keyboard keys >** and **Controller buttons >**.
-- **Reset all options** is the last row of Gameplay.
+- **Cheats >** is on Gameplay, just before Reset all options, in a game that has any. Its page ("Gameplay > Cheats")
+  holds the cheat settings of `SETTINGS.md`, then a row for each thing the game unlocks for its own secret button code
+  ("Unlock Black Zero"): OK enters the code for the player.
+- **Reset all options** is the last row of Gameplay. It turns every cheat off too.
+
+**An unlock** is done once and is not a setting, so only the menu has it:
+
+- Where the game takes no code now, the row is dimmed, with the reason ("Only while the title screen says Press Start").
+- The program looks whether the game took the code, and the message says so: "Black Zero: unlocked", or why not. The row
+  then shows "Unlocked".
+- The game may keep what it unlocked in the player's save, so the memory card (or save file) is copied before the first
+  one, and nothing is entered if the copy fails.
+- The description says what the game gives, and where it does not (a difficulty that has none of it).
 
 **Each row**: the name at the left and the value at the right. The selected row shows its value as **< value >**. A dot
 marks a value changed from its default. A description area says what the selected setting does, and names its default.

@@ -19,9 +19,11 @@ const char *tab_name(Tab tab);
 enum class Item {
     none,
     resume, save, load, quit,  // the command row
-    free_camera, stick_deadzone, window, fps, aspect, vsync, hdr, hdr_paper, hdr_peak, scale, look, sharp_2d, motion_blur, texture_pack, voices,
+    free_camera, infinite_health, stick_deadzone, window, fps, aspect, vsync, hdr, hdr_paper, hdr_peak, scale, look, sharp_2d, motion_blur, texture_pack, voices,
     fps_counter, button_prompts,        // the settings
     keyboard_keys, controller_buttons,  // Controls: the rows that open a page
+    cheats,                             // Gameplay: the row that opens the cheats page
+    unlock,                             // the cheats page: something the game unlocks for a button code
     reset_all,                          // Gameplay: every setting back to its default
     key,                                // the keyboard page: one button of the controller and its keys
     default_keys,                       // ... and all of them back to the defaults
@@ -41,6 +43,7 @@ struct Setting {
     std::vector<Choice> choices, half;       // `half`: the choices where the game draws half-height pictures (use_half)
     bool use_half = false;
     bool game_only = false;                  // only some games have it
+    bool cheat = false;                      // on the cheats page
     bool offered = true;
 
     const std::vector<Choice> &shown() const { return use_half && !half.empty() ? half : choices; }
@@ -68,6 +71,8 @@ struct Values {
         bool changed = false;  // the keys are not the default ones
     };
     std::vector<Row> key_rows, button_rows;
+    std::vector<bool> unlocked;  // for each of Menu::unlocks: the game took its code already
+    std::string unlock_reason;   // why the game takes no code now. "": it does.
     int pad_family = 2;  // whose button names the footer uses: 2 PlayStation, 3 Xbox, 4 Nintendo Switch
 };
 
@@ -85,6 +90,7 @@ enum class Does {
     save, load, quit,
     set,            // give `item` the value `value`
     reset_all,      // every setting back to its default
+    unlock,         // close the menu and enter the button code of the unlock `value` (its number, from 0)
     key_edit,       // the selected key row waits for a key (capturing() is true from now on)
     key_standard,   // the selected key row gets its default keys back
     keys_standard   // all key rows do
@@ -93,6 +99,11 @@ struct Action {
     Does does = Does::nothing;
     Item item = Item::none;
     std::string value;
+};
+
+// Something the game unlocks for a button code (ps2/cheats.hpp), which the program enters for the player.
+struct Unlock {
+    std::string name, about;
 };
 
 class Menu {
@@ -104,6 +115,7 @@ public:
     // The settings only some games have (GAME_SETTING in quickmenu_table.inc), from the text of the game's menu.txt: "key | Name | value =
     // Label | value = Label", a line each; those it does not name are left out. Without such a file the menu shows them all.
     void read_game_settings(const std::string &text, std::vector<std::string> &problems);
+    std::vector<Unlock> unlocks;  // the cheats page's, from the game's cheats.txt
 
     // --- open and closed ---
     bool is_open() const { return open_; }
@@ -132,10 +144,10 @@ public:
     static bool can_draw(const std::string &text);  // every character has its picture in the font
 
 private:
-    enum class Page { main, keyboard, controller };
+    enum class Page { main, keyboard, controller, cheats };
     struct Line {
         Item item = Item::none;
-        int index = 0;  // of a key or button row
+        int index = 0;  // of a key, button or unlock row
     };
     struct Hit {
         int x0, y0, x1, y1;  // window pixels

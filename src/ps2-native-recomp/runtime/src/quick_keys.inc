@@ -1104,6 +1104,8 @@ void quick_request(QuickKey key) {
     quick::notice(0, text);
 }
 
+void quick_tell(const std::string &text, int kind) { quick::notice(kind, text); }
+
 bool quick_notice(QuickNotice &out) {
     std::lock_guard<std::mutex> hold(quick::g_notice_lock);
     if (!quick::g_notice_fresh) return false;

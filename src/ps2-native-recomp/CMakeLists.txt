@@ -124,6 +124,7 @@ else()
         runtime/src/cop.cpp
         runtime/src/disc.cpp
         runtime/src/second_disc.cpp
+        runtime/src/cheats.cpp
         runtime/src/disc_folder.cpp
         runtime/src/disc_bundle.cpp
         runtime/src/inflate.cpp
@@ -443,6 +444,9 @@ if(NOT EMSCRIPTEN)
     add_executable(ps2seconddisctest EXCLUDE_FROM_ALL tests/second_disc.cpp)
     target_include_directories(ps2seconddisctest PRIVATE runtime/include runtime/src)
     target_link_libraries(ps2seconddisctest PRIVATE ps2runtime)
+    # cheats (runtime/src/cheats.cpp): the game's cheats.txt, infinite health and the button codes. No game needed: ninja ps2cheatstest
+    add_executable(ps2cheatstest EXCLUDE_FROM_ALL tests/cheats.cpp)
+    target_link_libraries(ps2cheatstest PRIVATE ps2runtime)
     # texture packs (runtime/src/gs/gpu/texpack.cpp): the names, the hash and the picture files. No game needed: ninja ps2texpacktest
     add_executable(ps2texpacktest EXCLUDE_FROM_ALL tests/texpack.cpp)
     target_include_directories(ps2texpacktest PRIVATE runtime/include runtime/src)
